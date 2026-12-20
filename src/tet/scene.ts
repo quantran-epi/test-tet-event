@@ -54,22 +54,49 @@ import { createMarketChatBubbles } from './chatBubbles';
 
 export type SceneTapEvent =
   | { type: 'lixi'; index: number; source: 'stall-eave' | 'basket' | 'dao-branch' }
-  | { type: 'stall'; index: number };
+  | { type: 'stall'; index: number }
+  | { type: 'dinh-lang' }
+  | { type: 'ao-sen' };
+
+export type CameraMode = 'orbit' | 'walk';
+
+export interface SceneGuideTarget {
+  kind: 'stall' | 'lixi' | 'dinh-chest' | 'done';
+  stallIndex?: number;
+  lixiIndex?: number;
+}
+
+export interface WalkInputState {
+  forward: number;
+  strafe: number;
+  turn: number;
+  sprint?: boolean;
+}
 
 export interface TetSceneHandle {
   flyToPreset: (presetId: string) => void;
   flyToStall: (index: number) => void;
+  flyToLixi: (index: number) => void;
+  flyToLandmark: (landmark: 'dinh-lang' | 'ao-sen') => void;
+  setCameraMode: (mode: CameraMode) => void;
+  setWalkInput: (input: Partial<WalkInputState>) => void;
+  setGuidedTarget: (target: SceneGuideTarget | null) => void;
+  setFireflyGuideEnabled: (enabled: boolean) => void;
   setMood: (mood: LightingMood) => void;
   setFireworks: (enabled: boolean) => void;
   setCrowdVisible: (visible: boolean) => void;
   setLixiHidden: (index: number, hidden: boolean) => void;
   resetAllLixi: () => void;
+  setCompletedQuestStalls: (completedIndices: number[]) => void;
+  syncPondLanterns: (count: number) => void;
+  triggerCelebrationFireworks: () => void;
   setPaused: (paused: boolean) => void;
   getState: () => {
     mood: LightingMood;
     fireworks: boolean;
     crowdVisible: boolean;
     activePreset: string;
+    cameraMode: CameraMode;
     cameraPos: [number, number, number];
   };
   dispose: () => void;
@@ -96,7 +123,11 @@ function detectSoftwareGl(): boolean {
 
 export function mountTetMarketScene(
   container: HTMLElement,
-  callbacks: { onTap?: (ev: SceneTapEvent) => void; onPresetArrive?: (presetId: string) => void }
+  callbacks: {
+    onTap?: (ev: SceneTapEvent) => void;
+    onPresetArrive?: (presetId: string) => void;
+    onCameraModeChange?: (mode: CameraMode) => void;
+  }
 ): TetSceneHandle {
   const isSoftwareGl = detectSoftwareGl();
 
@@ -1117,6 +1148,151 @@ export function mountTetMarketScene(
   scene.add(stallsGroup, crowdGroup);
   hitBoxes.push(daoProxy);
 
+  /* ---------- Interactive Landmarks (Đình Làng & Ao Sen) + Sắm Tết Quest Beacons ---------- */
+  const dinhProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(6.4, 4.4, 4.6),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  dinhProxy.position.set(0, 2.2, -12.8);
+  dinhProxy.userData = { landmark: 'dinh-lang' as const };
+  scene.add(dinhProxy);
+
+  const pondProxy = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.8, 3.8, 0.9, 14),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  pondProxy.position.set(11.6, 0.45, -0.4);
+  pondProxy.scale.set(1.15, 1, 0.85);
+  pondProxy.userData = { landmark: 'ao-sen' as const };
+  scene.add(pondProxy);
+
+  const landmarkHitBoxes: THREE.Object3D[] = [dinhProxy, pondProxy];
+
+  // Subtle floating golden lotus beacons hovering above the 5 Sắm Tết stalls
+  const questBeaconIndices = [0, 1, 2, 3, 8];
+  const questBeacons = new Map<number, { group: THREE.Group; baseY: number; phase: number }>();
+  const beaconDiamondGeo = new THREE.OctahedronGeometry(0.14, 0);
+  const beaconRingGeo = new THREE.TorusGeometry(0.22, 0.022, 8, 20);
+  const beaconGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xffd76a,
+    emissive: 0xffaa22,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+    metalness: 0.4,
+  });
+  for (let i = 0; i < questBeaconIndices.length; i++) {
+    const idx = questBeaconIndices[i];
+    const st = STALLS[idx];
+    if (!st) continue;
+    const bg = new THREE.Group();
+    const baseY = idx === 8 ? 3.55 : 2.68;
+    bg.position.set(st.x, baseY, st.z);
+
+    const gem = new THREE.Mesh(beaconDiamondGeo, beaconGoldMat);
+    gem.scale.set(0.85, 1.35, 0.85);
+    bg.add(gem);
+
+    const ring = new THREE.Mesh(beaconRingGeo, beaconGoldMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -0.14;
+    bg.add(ring);
+
+    scene.add(bg);
+    questBeacons.set(idx, { group: bg, baseY, phase: i * 1.1 });
+  }
+
+  // Dynamic Floating Đèn Hoa Đăng lanterns released onto Ao Sen
+  interface PondLantern {
+    group: THREE.Group;
+    angle: number;
+    radiusX: number;
+    radiusZ: number;
+    speed: number;
+    phase: number;
+  }
+  const pondLanternGroup = new THREE.Group();
+  pondLanternGroup.position.set(11.6, 0.055, -0.4);
+  scene.add(pondLanternGroup);
+  const pondLanterns: PondLantern[] = [];
+  const lanternBaseGeo = new THREE.CylinderGeometry(0.13, 0.1, 0.04, 8);
+  const lanternPetalGeo = new THREE.ConeGeometry(0.14, 0.14, 6, 1, true);
+  const lanternFlameGeo = new THREE.ConeGeometry(0.038, 0.09, 6);
+  const lanternBaseMat = new THREE.MeshStandardMaterial({
+    color: 0xd48e2a,
+    roughness: 0.45,
+    metalness: 0.2,
+  });
+  const lanternPetalColors = [0xff7799, 0xffb347, 0xff6b57, 0xffd166];
+  const lanternPetalMats = lanternPetalColors.map(
+    (c) =>
+      new THREE.MeshStandardMaterial({
+        color: c,
+        emissive: c,
+        emissiveIntensity: 0.95,
+        roughness: 0.45,
+        side: THREE.DoubleSide,
+      })
+  );
+  const lanternFlameMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3 });
+
+  function createPondLanternMesh(index: number): THREE.Group {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(lanternBaseGeo, lanternBaseMat);
+    g.add(base);
+
+    const petalMat = lanternPetalMats[index % lanternPetalMats.length];
+    const petals = new THREE.Mesh(lanternPetalGeo, petalMat);
+    petals.rotation.x = Math.PI;
+    petals.position.y = 0.085;
+    g.add(petals);
+
+    const flame = new THREE.Mesh(lanternFlameGeo, lanternFlameMat);
+    flame.position.y = 0.08;
+    g.add(flame);
+
+    if (index < 6) {
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: mats.glowDiscTex,
+          color: lanternPetalColors[index % lanternPetalColors.length],
+          transparent: true,
+          opacity: 0.55,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      halo.scale.set(0.7, 0.7, 1);
+      halo.position.y = 0.1;
+      g.add(halo);
+    }
+    return g;
+  }
+
+  function syncPondLanterns(targetCount: number) {
+    const clamped = Math.max(0, Math.min(24, Math.floor(targetCount)));
+    while (pondLanterns.length < clamped) {
+      const idx = pondLanterns.length;
+      const g = createPondLanternMesh(idx);
+      const angle = idx * 2.39996;
+      const radiusX = 0.65 + ((idx * 37) % 100) / 100 * 2.05;
+      const radiusZ = 0.5 + ((idx * 53) % 100) / 100 * 1.45;
+      g.position.set(Math.cos(angle) * radiusX, 0, Math.sin(angle) * radiusZ);
+      pondLanternGroup.add(g);
+      pondLanterns.push({
+        group: g,
+        angle,
+        radiusX,
+        radiusZ,
+        speed: (idx % 2 === 0 ? 1 : -1) * (0.08 + (idx % 4) * 0.025),
+        phase: idx * 0.85,
+      });
+    }
+    while (pondLanterns.length > clamped) {
+      const removed = pondLanterns.pop();
+      if (removed) pondLanternGroup.remove(removed.group);
+    }
+  }
+
   // Add village well & Cây Đa trunk as solid obstacles in the market perimeter
   const extraObstacleList: StallObstacle[] = [
     ...obstacles,
@@ -1331,6 +1507,7 @@ export function mountTetMarketScene(
   ]);
   const lixiSpots = buildLixiSpots(daoWorldHooks);
   const lixiGroups: THREE.Group[] = [];
+  const lixiDots: THREE.Sprite[] = [];
   const lixiHitBoxes: THREE.Object3D[] = [];
   const envGeo = new THREE.BoxGeometry(0.24, 0.34, 0.022);
   const envMats = [
@@ -1374,6 +1551,22 @@ export function mountTetMarketScene(
     glint.scale.set(0.75, 0.75, 1);
     lg.add(glint);
 
+    // Subtle floating indicator dot above unopened Lì xì envelopes
+    const dot = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: mats.glowDiscTex,
+        color: 0xffe97a,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    dot.scale.set(0.32, 0.32, 1);
+    dot.position.set(0, spot.source === 'stall-eave' ? 0.28 : 0.36, spot.source === 'stall-eave' ? 0.24 : 0);
+    lg.add(dot);
+    lixiDots.push(dot);
+
     // Slightly larger raycast hit box for effortless clicking
     const hit = new THREE.Mesh(
       new THREE.BoxGeometry(0.46, 0.56, 0.24),
@@ -1386,6 +1579,58 @@ export function mountTetMarketScene(
     scene.add(lg);
     lixiGroups.push(lg);
   });
+
+  /* ---------- Firefly Path Guide (Đom đóm dẫn đường tới mục tiêu kế tiếp) ---------- */
+  let fireflyGuideEnabled = true;
+  let guidedTargetWorld: THREE.Vector3 | null = new THREE.Vector3(STALLS[0].x, 1.35, STALLS[0].z);
+  const fireflyCount = 26;
+  const fireflyPos = new Float32Array(fireflyCount * 3);
+  const fireflyGeo = new THREE.BufferGeometry();
+  fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPos, 3));
+  const fireflyPts = new THREE.Points(
+    fireflyGeo,
+    new THREE.PointsMaterial({
+      map: mats.softDotTex,
+      color: 0xeaff78,
+      size: 0.38,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  scene.add(fireflyPts);
+
+  const guideHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: mats.glowDiscTex,
+      color: 0xd8ff74,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  guideHalo.scale.set(1.1, 1.1, 1);
+  scene.add(guideHalo);
+
+  function resolveGuidedTargetPos(target: SceneGuideTarget | null): THREE.Vector3 | null {
+    if (!target || target.kind === 'done') return null;
+    if (target.kind === 'stall' && typeof target.stallIndex === 'number') {
+      const st = STALLS[target.stallIndex];
+      if (!st) return null;
+      return new THREE.Vector3(st.x, target.stallIndex === 8 ? 2.15 : 1.45, st.z);
+    }
+    if (target.kind === 'dinh-chest') {
+      return new THREE.Vector3(0, 1.85, -11.4);
+    }
+    if (target.kind === 'lixi' && typeof target.lixiIndex === 'number') {
+      const sp = lixiSpots[target.lixiIndex];
+      if (!sp) return null;
+      return new THREE.Vector3(sp.x, sp.y + 0.12, sp.z);
+    }
+    return null;
+  }
 
   /* ---------- Particles: Bánh Chưng Smoke, Falling Peach Petals, Sky Lanterns & Fireworks ---------- */
   // 1. Rising wood smoke above Bánh Chưng hearth
@@ -1454,6 +1699,7 @@ export function mountTetMarketScene(
 
   // 4. Distant New Year Fireworks behind Đình Làng
   let fireworksEnabled = true;
+  let celebrationTimer = 0;
   const fwCount = 3;
   interface FireworkBurst {
     points: THREE.Points;
@@ -1516,17 +1762,103 @@ export function mountTetMarketScene(
     pos.needsUpdate = true;
   }
 
-  /* ---------- Camera Transition State ---------- */
+  function triggerCelebrationFireworks() {
+    celebrationTimer = 4.6;
+    for (let b = 0; b < fwBursts.length; b++) {
+      resetFirework(fwBursts[b], b);
+      fwBursts[b].delay = b * 0.28;
+    }
+  }
+
+  /* ---------- Camera Transition & Eye-Level Village Walk State ---------- */
   let currentMood: LightingMood = 'dusk';
   let activePreset = 'overview';
+  let cameraMode: CameraMode = 'orbit';
   let isTransitioning = false;
   let paused = false;
+
+  // Eye-level walk state
+  let walkX = 0.45;
+  let walkZ = 11.2;
+  let walkYaw = 0;
+  let walkPitch = -0.02;
+  let walkBobPhase = 0;
+  const walkKeys = new Set<string>();
+  const manualWalk: WalkInputState = { forward: 0, strafe: 0, turn: 0, sprint: false };
+  let walkDragging = false;
+  let walkLastPtr = { x: 0, y: 0 };
+
+  function clampWalkCoords(x: number, z: number): [number, number] {
+    resolveStallPushOut(x, z, 0.42);
+    let nx = _push.x;
+    let nz = _push.z;
+    // Keep out of Ao Sen water ellipse at (11.6, -0.4)
+    const pondDx = (nx - 11.6) / 3.95;
+    const pondDz = (nz + 0.4) / 2.85;
+    const pondDist = Math.hypot(pondDx, pondDz);
+    if (pondDist < 1.0 && pondDist > 0.001) {
+      nx = 11.6 + (pondDx / pondDist) * 3.95;
+      nz = -0.4 + (pondDz / pondDist) * 2.85;
+    }
+    const r = Math.hypot(nx, nz);
+    if (r > 38) {
+      nx = (nx / r) * 38;
+      nz = (nz / r) * 38;
+    }
+    return [nx, nz];
+  }
+
+  function setCameraMode(mode: CameraMode) {
+    if (cameraMode === mode) return;
+    cameraMode = mode;
+    if (mode === 'walk') {
+      isTransitioning = false;
+      controls.enabled = false;
+      camera.fov = 54;
+      camera.updateProjectionMatrix();
+
+      // If camera is already close to street level, drop right there; else start at southern market entrance
+      const camDist = Math.hypot(camera.position.x, camera.position.z);
+      if (camera.position.y < 5.5 && camDist < 30) {
+        const [cx, cz] = clampWalkCoords(camera.position.x, camera.position.z);
+        walkX = cx;
+        walkZ = cz;
+        const dx = controls.target.x - cx;
+        const dz = controls.target.z - cz;
+        walkYaw = Math.hypot(dx, dz) > 0.2 ? Math.atan2(-dx, -dz) : 0;
+        walkPitch = -0.02;
+      } else {
+        walkX = 0.45;
+        walkZ = 11.2;
+        walkYaw = 0;
+        walkPitch = -0.02;
+      }
+      renderer.domElement.style.cursor = 'grab';
+    } else {
+      controls.enabled = true;
+      camera.fov = 46;
+      camera.updateProjectionMatrix();
+      const fwdX = -Math.sin(walkYaw);
+      const fwdZ = -Math.cos(walkYaw);
+      controls.target.set(walkX + fwdX * 5.2, getVillageHeight(walkX, walkZ) + 1.15, walkZ + fwdZ * 5.2);
+      camera.position.set(walkX - fwdX * 2.4, Math.max(getVillageHeight(walkX, walkZ) + 3.4, 3.6), walkZ - fwdZ * 2.4);
+      controls.update();
+    }
+    callbacks.onCameraModeChange?.(mode);
+  }
+
+  function ensureOrbitMode() {
+    if (cameraMode === 'walk') {
+      setCameraMode('orbit');
+    }
+  }
 
   controls.addEventListener('start', () => {
     isTransitioning = false;
   });
 
   function flyToCoords(pos: [number, number, number], target: [number, number, number], presetId: string) {
+    ensureOrbitMode();
     _camTargetPos.set(...pos);
     _camTargetLook.set(...target);
     activePreset = presetId;
@@ -1549,6 +1881,23 @@ export function mountTetMarketScene(
     const fwdX = Math.sin(st.ry);
     const fwdZ = Math.cos(st.ry);
     flyToCoords([st.x + fwdX * 3.3, 2.05, st.z + fwdZ * 3.3], [st.x, 1.05, st.z], st.kind);
+  }
+
+  function flyToLixi(index: number) {
+    const sp = lixiSpots[index];
+    if (!sp) return;
+    const norm = Math.hypot(sp.x, sp.z) || 1;
+    const ox = (sp.x / norm) * 1.9 + 0.85;
+    const oz = (sp.z / norm) * 1.9 + 1.45;
+    flyToCoords([sp.x + ox, Math.max(1.85, sp.y + 0.7), sp.z + oz], [sp.x, sp.y, sp.z], `lixi-${index}`);
+  }
+
+  function flyToLandmark(landmark: 'dinh-lang' | 'ao-sen') {
+    if (landmark === 'dinh-lang') {
+      flyToPreset('dinh-lang');
+    } else {
+      flyToCoords([6.3, 3.1, 4.4], [11.6, 0.35, -0.4], 'ao-sen');
+    }
   }
 
   function setMood(mood: LightingMood) {
@@ -1582,15 +1931,36 @@ export function mountTetMarketScene(
     moonGroup.visible = m.showMoon;
   }
 
-  /* ---------- Pointer Raycasting (Lì xì + Stalls) ---------- */
+  /* ---------- Keyboard & Pointer Raycasting (Walk WASD + Lì xì + Stalls + Landmarks) ---------- */
+  const onWalkKeyDown = (e: KeyboardEvent) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    walkKeys.add(e.code);
+  };
+  const onWalkKeyUp = (e: KeyboardEvent) => {
+    walkKeys.delete(e.code);
+  };
+  const onWalkBlur = () => walkKeys.clear();
+  window.addEventListener('keydown', onWalkKeyDown);
+  window.addEventListener('keyup', onWalkKeyUp);
+  window.addEventListener('blur', onWalkBlur);
+
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   let downPos = { x: 0, y: 0, t: 0 };
 
   const onPointerDown = (e: PointerEvent) => {
     downPos = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (cameraMode === 'walk') {
+      walkDragging = true;
+      walkLastPtr = { x: e.clientX, y: e.clientY };
+      renderer.domElement.style.cursor = 'grabbing';
+    }
   };
   const onPointerUp = (e: PointerEvent) => {
+    if (cameraMode === 'walk') {
+      walkDragging = false;
+      renderer.domElement.style.cursor = 'grab';
+    }
     const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
     if (moved > 8 || performance.now() - downPos.t > 500) return;
 
@@ -1612,16 +1982,33 @@ export function mountTetMarketScene(
     if (stallHits.length > 0) {
       const ud = stallHits[0].object.userData as { stallIndex: number };
       callbacks.onTap?.({ type: 'stall', index: ud.stallIndex });
+      return;
+    }
+
+    const landmarkHits = raycaster.intersectObjects(landmarkHitBoxes, false);
+    if (landmarkHits.length > 0) {
+      const ud = landmarkHits[0].object.userData as { landmark: 'dinh-lang' | 'ao-sen' };
+      callbacks.onTap?.({ type: ud.landmark });
     }
   };
   const onPointerMove = (e: PointerEvent) => {
+    if (cameraMode === 'walk' && walkDragging) {
+      const dx = e.clientX - walkLastPtr.x;
+      const dy = e.clientY - walkLastPtr.y;
+      walkLastPtr = { x: e.clientX, y: e.clientY };
+      walkYaw -= dx * 0.0044;
+      walkPitch = Math.max(-0.56, Math.min(0.62, walkPitch - dy * 0.0036));
+      return;
+    }
     if (isSoftwareGl) return; // keep hover raycasting super snappy on software GL
     const rect = renderer.domElement.getBoundingClientRect();
     ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
     const activeLixiHits = lixiHitBoxes.filter((h) => h.parent?.visible);
-    const hit = raycaster.intersectObjects(activeLixiHits, false).length > 0;
+    const hit =
+      raycaster.intersectObjects(activeLixiHits, false).length > 0 ||
+      raycaster.intersectObjects(landmarkHitBoxes, false).length > 0;
     renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
   };
 
@@ -1695,11 +2082,59 @@ export function mountTetMarketScene(
     cayNeu.banner.rotation.z = windBase * 1.8 + Math.sin(elapsed * 1.15) * 0.065;
     cayNeu.banner.rotation.x = Math.cos(elapsed * 0.85) * 0.04;
 
-    // Lì xì envelopes gentle shimmer & gust-linked sway
+    // Lì xì envelopes gentle shimmer & unopened indicator dot pulse
     for (let i = 0; i < lixiGroups.length; i++) {
       const lg = lixiGroups[i];
       if (!lg.visible) continue;
       lg.rotation.z = windBase * 1.4 + Math.sin(elapsed * 2.1 + i * 0.9) * 0.065;
+      const dot = lixiDots[i];
+      if (dot) {
+        const s = 0.28 + Math.sin(elapsed * 3.8 + i * 0.8) * 0.07;
+        dot.scale.set(s, s, 1);
+      }
+    }
+
+    // Firefly path guide animation streaming toward guided target
+    const showGuide = fireflyGuideEnabled && guidedTargetWorld !== null;
+    fireflyPts.visible = showGuide;
+    guideHalo.visible = showGuide;
+    if (showGuide && guidedTargetWorld) {
+      const originX = cameraMode === 'walk' ? walkX - Math.sin(walkYaw) * 1.6 : controls.target.x * 0.35;
+      const originZ = cameraMode === 'walk' ? walkZ - Math.cos(walkYaw) * 1.6 : controls.target.z * 0.35 + 2.5;
+      const originY = cameraMode === 'walk' ? getVillageHeight(originX, originZ) + 1.25 : 1.05;
+
+      const fArr = fireflyGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < fireflyCount; i++) {
+        const t = (elapsed * 0.34 + i / fireflyCount) % 1;
+        const arch = Math.sin(t * Math.PI) * 1.25;
+        const swirl = Math.sin(elapsed * 2.8 + i * 1.15) * 0.32 * Math.sin(t * Math.PI);
+        const fx = THREE.MathUtils.lerp(originX, guidedTargetWorld.x, t) + swirl;
+        const fy = THREE.MathUtils.lerp(originY, guidedTargetWorld.y, t) + arch * 0.72 + Math.cos(elapsed * 3.4 + i) * 0.14;
+        const fz = THREE.MathUtils.lerp(originZ, guidedTargetWorld.z, t) + Math.cos(elapsed * 2.4 + i * 0.9) * 0.26 * Math.sin(t * Math.PI);
+        fArr.setXYZ(i, fx, fy, fz);
+      }
+      fArr.needsUpdate = true;
+
+      const haloScale = 0.9 + Math.sin(elapsed * 3.6) * 0.22;
+      guideHalo.scale.set(haloScale, haloScale, 1);
+      guideHalo.position.set(guidedTargetWorld.x, guidedTargetWorld.y + 0.18, guidedTargetWorld.z);
+    }
+
+    // Quest beacons hovering & spinning gracefully over active Sắm Tết stalls
+    questBeacons.forEach((b) => {
+      if (!b.group.visible) return;
+      b.group.position.y = b.baseY + Math.sin(elapsed * 2.2 + b.phase) * 0.08;
+      b.group.rotation.y = elapsed * 1.35 + b.phase;
+    });
+
+    // Floating Đèn Hoa Đăng lanterns drifting smoothly across Ao Sen water
+    for (let i = 0; i < pondLanterns.length; i++) {
+      const pl = pondLanterns[i];
+      pl.angle += dt * pl.speed;
+      pl.group.position.x = Math.cos(pl.angle) * pl.radiusX;
+      pl.group.position.z = Math.sin(pl.angle) * pl.radiusZ;
+      pl.group.position.y = Math.sin(elapsed * 2.1 + pl.phase) * 0.015;
+      pl.group.rotation.y = elapsed * 0.4 + pl.phase;
     }
 
     // Subtle twinkling stars shimmer
@@ -2045,8 +2480,9 @@ export function mountTetMarketScene(
       s.mesh.position.x = s.baseX + Math.sin(elapsed * 0.35 + s.phase) * 1.6;
     }
 
-    // Fireworks update
-    const fwActive = fireworksEnabled && currentMood === 'night';
+    // Fireworks update (active on Night mood OR during celebration bursts at Đình Làng)
+    if (celebrationTimer > 0) celebrationTimer = Math.max(0, celebrationTimer - dt);
+    const fwActive = (fireworksEnabled && currentMood === 'night') || celebrationTimer > 0;
     for (let b = 0; b < fwBursts.length; b++) {
       const fw = fwBursts[b];
       fw.points.visible = fwActive;
@@ -2092,33 +2528,77 @@ export function mountTetMarketScene(
       stepAnimation(dt);
     }
 
-    if (isTransitioning) {
-      const lambda = 4.6;
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, lambda, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, lambda, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, lambda, dt);
-      controls.target.x = THREE.MathUtils.damp(controls.target.x, _camTargetLook.x, lambda, dt);
-      controls.target.y = THREE.MathUtils.damp(controls.target.y, _camTargetLook.y, lambda, dt);
-      controls.target.z = THREE.MathUtils.damp(controls.target.z, _camTargetLook.z, lambda, dt);
-      const dist = _vecA.copy(camera.position).distanceTo(_camTargetPos);
-      if (dist < 0.04) {
-        camera.position.copy(_camTargetPos);
-        controls.target.copy(_camTargetLook);
-        isTransitioning = false;
-        callbacks.onPresetArrive?.(activePreset);
-      }
-    }
+    if (cameraMode === 'walk') {
+      const fwdKey = (walkKeys.has('KeyW') || walkKeys.has('ArrowUp') ? 1 : 0) - (walkKeys.has('KeyS') || walkKeys.has('ArrowDown') ? 1 : 0);
+      const strafeKey = (walkKeys.has('KeyD') ? 1 : 0) - (walkKeys.has('KeyA') ? 1 : 0);
+      const turnKey = (walkKeys.has('ArrowLeft') ? 1 : 0) - (walkKeys.has('ArrowRight') ? 1 : 0);
 
-    controls.update();
-    // Clamp OrbitControls target inside village bounds & prevent camera dipping below rolling terrain
-    const targetDist = Math.hypot(controls.target.x, controls.target.z);
-    if (targetDist > 52) {
-      const k = 52 / targetDist;
-      controls.target.x *= k;
-      controls.target.z *= k;
+      const fwdInput = Math.max(-1, Math.min(1, fwdKey + manualWalk.forward));
+      const strafeInput = Math.max(-1, Math.min(1, strafeKey + manualWalk.strafe));
+      const turnInput = Math.max(-1, Math.min(1, turnKey + manualWalk.turn));
+
+      if (Math.abs(turnInput) > 0.01) {
+        walkYaw += turnInput * dt * 1.85;
+      }
+
+      const fwdX = -Math.sin(walkYaw);
+      const fwdZ = -Math.cos(walkYaw);
+      const rightX = Math.cos(walkYaw);
+      const rightZ = -Math.sin(walkYaw);
+      const moveX = fwdX * fwdInput + rightX * strafeInput;
+      const moveZ = fwdZ * fwdInput + rightZ * strafeInput;
+      const moveLen = Math.hypot(moveX, moveZ);
+
+      if (moveLen > 0.01) {
+        const speed = (walkKeys.has('ShiftLeft') || walkKeys.has('ShiftRight') || manualWalk.sprint ? 5.6 : 3.7) * dt;
+        const stepX = walkX + (moveX / moveLen) * speed;
+        const stepZ = walkZ + (moveZ / moveLen) * speed;
+        const [clampedX, clampedZ] = clampWalkCoords(stepX, stepZ);
+        walkX = clampedX;
+        walkZ = clampedZ;
+        walkBobPhase += dt * 10.5;
+      } else {
+        walkBobPhase += dt * 1.2;
+      }
+
+      const eyeY = getVillageHeight(walkX, walkZ) + 1.54 + (moveLen > 0.01 ? Math.sin(walkBobPhase) * 0.028 : Math.sin(walkBobPhase) * 0.004);
+      camera.position.set(walkX, eyeY, walkZ);
+      const lookDist = 6.0;
+      const cosPitch = Math.cos(walkPitch);
+      camera.lookAt(
+        walkX + fwdX * cosPitch * lookDist,
+        eyeY + Math.sin(walkPitch) * lookDist,
+        walkZ + fwdZ * cosPitch * lookDist
+      );
+    } else {
+      if (isTransitioning) {
+        const lambda = 4.6;
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, _camTargetPos.x, lambda, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, _camTargetPos.y, lambda, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, _camTargetPos.z, lambda, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, _camTargetLook.x, lambda, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, _camTargetLook.y, lambda, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, _camTargetLook.z, lambda, dt);
+        const dist = _vecA.copy(camera.position).distanceTo(_camTargetPos);
+        if (dist < 0.04) {
+          camera.position.copy(_camTargetPos);
+          controls.target.copy(_camTargetLook);
+          isTransitioning = false;
+          callbacks.onPresetArrive?.(activePreset);
+        }
+      }
+
+      controls.update();
+      // Clamp OrbitControls target inside village bounds & prevent camera dipping below rolling terrain
+      const targetDist = Math.hypot(controls.target.x, controls.target.z);
+      if (targetDist > 52) {
+        const k = 52 / targetDist;
+        controls.target.x *= k;
+        controls.target.z *= k;
+      }
+      const minCamY = getVillageHeight(camera.position.x, camera.position.z) + 0.58;
+      if (camera.position.y < minCamY) camera.position.y = minCamY;
     }
-    const minCamY = getVillageHeight(camera.position.x, camera.position.z) + 0.58;
-    if (camera.position.y < minCamY) camera.position.y = minCamY;
     renderer.render(scene, camera);
 
     if (isSoftwareGl) {
@@ -2136,6 +2616,21 @@ export function mountTetMarketScene(
   return {
     flyToPreset,
     flyToStall,
+    flyToLixi,
+    flyToLandmark,
+    setCameraMode,
+    setWalkInput: (input: Partial<WalkInputState>) => {
+      if (typeof input.forward === 'number') manualWalk.forward = input.forward;
+      if (typeof input.strafe === 'number') manualWalk.strafe = input.strafe;
+      if (typeof input.turn === 'number') manualWalk.turn = input.turn;
+      if (typeof input.sprint === 'boolean') manualWalk.sprint = input.sprint;
+    },
+    setGuidedTarget: (target: SceneGuideTarget | null) => {
+      guidedTargetWorld = resolveGuidedTargetPos(target);
+    },
+    setFireflyGuideEnabled: (enabled: boolean) => {
+      fireflyGuideEnabled = enabled;
+    },
     setMood,
     setFireworks: (enabled: boolean) => {
       fireworksEnabled = enabled;
@@ -2152,6 +2647,13 @@ export function mountTetMarketScene(
         lg.visible = true;
       });
     },
+    setCompletedQuestStalls: (completedIndices: number[]) => {
+      questBeacons.forEach((b, idx) => {
+        b.group.visible = !completedIndices.includes(idx);
+      });
+    },
+    syncPondLanterns,
+    triggerCelebrationFireworks,
     setPaused: (p: boolean) => {
       paused = p;
     },
@@ -2160,12 +2662,16 @@ export function mountTetMarketScene(
       fireworks: fireworksEnabled,
       crowdVisible: crowdGroup.visible,
       activePreset,
+      cameraMode,
       cameraPos: [camera.position.x, camera.position.y, camera.position.z],
     }),
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      window.removeEventListener('keydown', onWalkKeyDown);
+      window.removeEventListener('keyup', onWalkKeyUp);
+      window.removeEventListener('blur', onWalkBlur);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('fullscreenchange', onResize);
       resizeObserver?.disconnect();

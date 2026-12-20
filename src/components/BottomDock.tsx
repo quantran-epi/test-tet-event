@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react';
-import { ChevronDown, ChevronUp, Code2, Maximize2, Minimize2, Music, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, ChevronUp, Code2, Footprints, Maximize2, Minimize2, Music, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
 import { CAMERA_PRESETS, MOOD_CONFIGS, type LightingMood } from '../tet/layout';
 import { TET_TRACKS, type TetTrackId } from '../tet/audio';
+import type { CameraMode } from '../tet/scene';
 
 interface BottomDockProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   activePreset: string;
   onSelectPreset: (id: string) => void;
+  cameraMode: CameraMode;
+  onToggleWalkMode: () => void;
   mood: LightingMood;
   onSelectMood: (m: LightingMood) => void;
   fireworks: boolean;
@@ -34,6 +37,8 @@ export function BottomDock({
   onToggleCollapse,
   activePreset,
   onSelectPreset,
+  cameraMode,
+  onToggleWalkMode,
   mood,
   onSelectMood,
   fireworks,
@@ -54,7 +59,7 @@ export function BottomDock({
 }: BottomDockProps) {
   const currentTrackLabel = TET_TRACKS.find((t) => t.id === musicTrack)?.label ?? 'Đêm Xuân';
   return (
-    <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 flex w-[min(1320px,97vw)] -translate-x-1/2 flex-col items-center">
+    <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 flex w-[min(1380px,98vw)] -translate-x-1/2 flex-col items-center">
       {!collapsed && storyBanner}
 
       {/* Collapse / Expand toggle */}
@@ -141,6 +146,23 @@ export function BottomDock({
 
               <button
                 type="button"
+                onClick={onToggleWalkMode}
+                aria-pressed={cameraMode === 'walk'}
+                aria-label="Bật hoặc tắt chế độ dạo bộ ngang tầm mắt"
+                title="Dạo bộ làng quê (V)"
+                data-testid="dock-btn-walk"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  cameraMode === 'walk'
+                    ? 'border-[#d8ff74]/55 bg-[#d8ff74]/18 text-[#e8ff9e]'
+                    : 'border-white/12 text-[#a89c8a] hover:text-white'
+                }`}
+              >
+                <Footprints className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">Dạo bộ</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={onToggleCrowd}
                 aria-pressed={crowdVisible}
                 aria-label="Hiện hoặc ẩn khách đi chợ"
@@ -210,7 +232,7 @@ export function BottomDock({
                 }`}
               >
                 {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                <span className="hidden xl:inline">{isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
+                <span className="hidden 2xl:inline">{isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
               </button>
 
               <button

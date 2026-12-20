@@ -1,22 +1,71 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Minimize2, X } from 'lucide-react';
+import { CheckCircle2, Minimize2, Sparkles, X } from 'lucide-react';
 import {
   STALLS,
   TET_LIXI_COUNT,
-  TET_LIXI_OFFERS,
   TET_NPCS,
-  tetLixiRoll,
   type LightingMood,
 } from './tet/layout';
-import { mountTetMarketScene, type SceneTapEvent, type TetSceneHandle } from './tet/scene';
+import {
+  applyAnswerStallQuiz,
+  applyClaimGrandChest,
+  applyDrawDinhFortune,
+  applyLessonCompletion,
+  applyOpenLixi,
+  applyReleaseLantern,
+  createInitialGameplayState,
+  getNextGuidedTarget,
+  getQuestByStallIndex,
+  type GuidedTarget,
+  type TetGameplayState,
+  type TetStallQuest,
+} from './tet/gameplay';
+import {
+  mountTetMarketScene,
+  type CameraMode,
+  type SceneTapEvent,
+  type TetSceneHandle,
+  type WalkInputState,
+} from './tet/scene';
 import { TET_TRACKS, createTetAudioEngine, type TetAudioEngine, type TetTrackId } from './tet/audio';
 import { BottomDock } from './components/BottomDock';
 import { HandoffModal } from './components/HandoffModal';
+import {
+  AoSenLanternModal,
+  DinhLangModal,
+  MiniQuestCornerCard,
+  StallQuizModal,
+  TetHudBar,
+  TetQuestDrawer,
+  WalkModeOverlay,
+  formatVnd,
+} from './components/TetGameplayPanels';
+
+const STORAGE_KEY = 'tet-event-gameplay-v1';
 
 interface LixiToast {
   index: number;
   title: string;
   detail: string;
+  tone?: 'gold' | 'warn';
+}
+
+function loadSavedGameplayState(): TetGameplayState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialGameplayState();
+    const parsed = JSON.parse(raw) as Partial<TetGameplayState>;
+    const base = createInitialGameplayState();
+    return {
+      ...base,
+      ...parsed,
+      openedLixiIndices: Array.isArray(parsed.openedLixiIndices) ? parsed.openedLixiIndices : [],
+      completedQuestStalls: Array.isArray(parsed.completedQuestStalls) ? parsed.completedQuestStalls : [],
+      lanterns: Array.isArray(parsed.lanterns) ? parsed.lanterns : [],
+    };
+  } catch {
+    return createInitialGameplayState();
+  }
 }
 
 export default function App() {
@@ -27,6 +76,8 @@ export default function App() {
 
   const [mood, setMood] = useState<LightingMood>('dusk');
   const [activePreset, setActivePreset] = useState('overview');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
+  const [fireflyGuideOn, setFireflyGuideOn] = useState(true);
   const [fireworks, setFireworks] = useState(true);
   const [crowdVisible, setCrowdVisible] = useState(true);
   const [musicOn, setMusicOn] = useState(false);
@@ -35,38 +86,92 @@ export default function App() {
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [cinemaFullscreen, setCinemaFullscreen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
-  const [collectedLixi, setCollectedLixi] = useState<number[]>([]);
+
+  const [gameplay, setGameplay] = useState<TetGameplayState>(loadSavedGameplayState);
+  const [questOpen, setQuestOpen] = useState(false);
+  const [quizStallIndex, setQuizStallIndex] = useState<number | null>(null);
+  const [dinhOpen, setDinhOpen] = useState(false);
+  const [aoSenOpen, setAoSenOpen] = useState(false);
+
   const [selectedStallIndex, setSelectedStallIndex] = useState<number | null>(null);
   const [lixiToast, setLixiToast] = useState<LixiToast | null>(null);
 
   const isFullscreen = nativeFullscreen || cinemaFullscreen;
   const onTapRef = useRef<(ev: SceneTapEvent) => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
+  const gameplayRef = useRef(gameplay);
+  gameplayRef.current = gameplay;
+  const cameraModeRef = useRef(cameraMode);
+  cameraModeRef.current = cameraMode;
+
+  const guidedTarget = getNextGuidedTarget(gameplay);
+
+  const showToast = useCallback((toast: LixiToast) => {
+    setLixiToast(toast);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setLixiToast(null), 4200);
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(gameplay));
+    } catch {
+      // Ignore storage quota / privacy errors
+    }
+    sceneRef.current?.setCompletedQuestStalls(gameplay.completedQuestStalls);
+    sceneRef.current?.syncPondLanterns(gameplay.lanterns.length);
+    sceneRef.current?.setGuidedTarget({
+      kind: guidedTarget.kind,
+      stallIndex: guidedTarget.stallIndex,
+      lixiIndex: guidedTarget.lixiIndex,
+    });
+  }, [gameplay, guidedTarget.kind, guidedTarget.stallIndex, guidedTarget.lixiIndex]);
+
+  useEffect(() => {
+    sceneRef.current?.setFireflyGuideEnabled(fireflyGuideOn);
+  }, [fireflyGuideOn]);
 
   onTapRef.current = (ev: SceneTapEvent) => {
     if (ev.type === 'lixi') {
-      const roll = tetLixiRoll(`preview-2026|tet|${ev.index}`);
-      let title = 'Chúc mừng năm mới';
-      let detail = 'Bao lì xì may mắn — mở lại để chúc xuân an khang.';
-      if (roll.kind === 'xp') {
-        title = `+${roll.amount} điểm thưởng`;
-        detail = `Bao lì xì số ${ev.index + 1} · tỷ lệ quay đồng bộ js/tet-lixi.js`;
-      } else if (roll.kind === 'gift' && roll.offer && TET_LIXI_OFFERS[roll.offer]) {
-        const offer = TET_LIXI_OFFERS[roll.offer];
-        title = offer.name;
-        detail = `Quà hiếm từ bao lì xì số ${ev.index + 1}`;
+      const res = applyOpenLixi(gameplayRef.current, ev.index);
+      if (res.ok) {
+        setGameplay(res.next);
+        sceneRef.current?.setLixiHidden(ev.index, true);
+        showToast({ index: ev.index, title: res.title, detail: res.detail, tone: 'gold' });
+      } else {
+        showToast({
+          index: ev.index,
+          title: res.title,
+          detail: res.detail,
+          tone: 'warn',
+        });
       }
-      setCollectedLixi((prev) => (prev.includes(ev.index) ? prev : [...prev, ev.index]));
-      sceneRef.current?.setLixiHidden(ev.index, true);
-      setLixiToast({ index: ev.index, title, detail });
-      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = window.setTimeout(() => setLixiToast(null), 4200);
       return;
     }
 
     if (ev.type === 'stall') {
       setSelectedStallIndex(ev.index);
-      sceneRef.current?.flyToStall(ev.index);
+      if (cameraModeRef.current !== 'walk') {
+        sceneRef.current?.flyToStall(ev.index);
+      }
+      return;
+    }
+
+    if (ev.type === 'dinh-lang') {
+      setSelectedStallIndex(null);
+      setDinhOpen(true);
+      if (cameraModeRef.current !== 'walk') {
+        sceneRef.current?.flyToLandmark('dinh-lang');
+      }
+      return;
+    }
+
+    if (ev.type === 'ao-sen') {
+      setSelectedStallIndex(null);
+      setAoSenOpen(true);
+      if (cameraModeRef.current !== 'walk') {
+        sceneRef.current?.flyToLandmark('ao-sen');
+      }
     }
   };
 
@@ -102,6 +207,15 @@ export default function App() {
   const toggleFullscreenRef = useRef(handleToggleFullscreen);
   toggleFullscreenRef.current = handleToggleFullscreen;
 
+  const handleToggleWalkMode = useCallback(() => {
+    const next: CameraMode = cameraModeRef.current === 'walk' ? 'orbit' : 'walk';
+    setCameraMode(next);
+    sceneRef.current?.setCameraMode(next);
+  }, []);
+
+  const toggleWalkRef = useRef(handleToggleWalkMode);
+  toggleWalkRef.current = handleToggleWalkMode;
+
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
@@ -109,8 +223,22 @@ export default function App() {
     const handle = mountTetMarketScene(el, {
       onTap: (ev) => onTapRef.current(ev),
       onPresetArrive: (id) => setActivePreset(id),
+      onCameraModeChange: (mode) => setCameraMode(mode),
     });
     sceneRef.current = handle;
+
+    // Hydrate saved progress & initial firefly target onto the 3D scene immediately
+    const initial = gameplayRef.current;
+    initial.openedLixiIndices.forEach((idx) => handle.setLixiHidden(idx, true));
+    handle.setCompletedQuestStalls(initial.completedQuestStalls);
+    handle.syncPondLanterns(initial.lanterns.length);
+    const initialTarget = getNextGuidedTarget(initial);
+    handle.setGuidedTarget({
+      kind: initialTarget.kind,
+      stallIndex: initialTarget.stallIndex,
+      lixiIndex: initialTarget.lixiIndex,
+    });
+    handle.setFireflyGuideEnabled(true);
 
     const audio = createTetAudioEngine();
     audioRef.current = audio;
@@ -120,13 +248,15 @@ export default function App() {
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
 
-    // Keyboard shortcuts: H Cinema dock, F Fullscreen, M Tết music, Esc close/exit
+    // Keyboard shortcuts: H Cinema dock, F Fullscreen, M Tết music, V Walk mode, Esc close/exit
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((prev) => !prev);
       } else if (e.key === 'f' || e.key === 'F') {
         toggleFullscreenRef.current();
+      } else if (e.key === 'v' || e.key === 'V') {
+        toggleWalkRef.current();
       } else if (e.key === 'm' || e.key === 'M') {
         if (audio.isPlaying()) {
           audio.stop();
@@ -136,7 +266,15 @@ export default function App() {
         }
       } else if (e.key === 'Escape') {
         setHandoffOpen(false);
+        setQuizStallIndex(null);
+        setDinhOpen(false);
+        setAoSenOpen(false);
+        setQuestOpen(false);
         setSelectedStallIndex(null);
+        if (cameraModeRef.current === 'walk') {
+          setCameraMode('orbit');
+          sceneRef.current?.setCameraMode('orbit');
+        }
         setCinemaFullscreen((was) => {
           if (was) setDockCollapsed(false);
           return false;
@@ -208,14 +346,136 @@ export default function App() {
   };
 
   const handleResetLixi = () => {
-    setCollectedLixi([]);
+    setGameplay((prev) => ({ ...prev, openedLixiIndices: [] }));
     setLixiToast(null);
     sceneRef.current?.resetAllLixi();
   };
 
+  const handleCompleteLesson = () => {
+    const res = applyLessonCompletion(gameplayRef.current);
+    setGameplay(res.next);
+    showToast({
+      index: -1,
+      title: `+${res.gainedXp} XP · +${res.gainedTurns} lượt lì xì`,
+      detail: 'Đã ghi nhận hoàn thành 1 bài học từ learn-and-earn!',
+      tone: 'gold',
+    });
+  };
+
+  const handleSelectStallQuest = (quest: TetStallQuest) => {
+    setQuestOpen(false);
+    setSelectedStallIndex(quest.stallIndex);
+    setQuizStallIndex(quest.stallIndex);
+    sceneRef.current?.flyToStall(quest.stallIndex);
+  };
+
+  const handleAnswerQuiz = (stallIndex: number, optionIndex: number) => {
+    const res = applyAnswerStallQuiz(gameplayRef.current, stallIndex, optionIndex);
+    if (res.correct && !res.alreadyDone) {
+      setGameplay(res.next);
+    }
+    return res;
+  };
+
+  const handleOpenDinh = () => {
+    setQuestOpen(false);
+    setSelectedStallIndex(null);
+    setDinhOpen(true);
+    sceneRef.current?.flyToLandmark('dinh-lang');
+  };
+
+  const handleDrawFortune = () => {
+    const res = applyDrawDinhFortune(gameplayRef.current);
+    if (!res.alreadyDrawn) {
+      setGameplay(res.next);
+      sceneRef.current?.triggerCelebrationFireworks();
+      showToast({
+        index: -2,
+        title: `${res.slip.title} (+${res.slip.rewardXp} XP)`,
+        detail: 'Kích hoạt bùa x2 XP cùng pháo hoa mừng xuân tại Đình Làng!',
+        tone: 'gold',
+      });
+    }
+  };
+
+  const handleClaimGrandChest = () => {
+    const res = applyClaimGrandChest(gameplayRef.current);
+    if (res.ok) {
+      setGameplay(res.next);
+      sceneRef.current?.triggerCelebrationFireworks();
+      showToast({
+        index: -3,
+        title: `Rương Lộc Giao Thừa (+${res.gainedXp} XP · +${formatVnd(res.gainedVnd)})`,
+        detail: 'Nhận thêm 3 lượt hái lộc lì xì đầu năm!',
+        tone: 'gold',
+      });
+    }
+  };
+
+  const handleOpenAoSen = () => {
+    setQuestOpen(false);
+    setSelectedStallIndex(null);
+    setAoSenOpen(true);
+    sceneRef.current?.flyToLandmark('ao-sen');
+  };
+
+  const handleReleaseLantern = (wishText: string): boolean => {
+    const res = applyReleaseLantern(gameplayRef.current, wishText);
+    if (!res.ok || !res.record) return false;
+    setGameplay(res.next);
+    sceneRef.current?.syncPondLanterns(res.next.lanterns.length);
+    showToast({
+      index: -4,
+      title: `Đã thả Hoa Đăng #${res.record.id}`,
+      detail: res.record.wish,
+      tone: 'gold',
+    });
+    return true;
+  };
+
+  const handleNavigateToTarget = (target: GuidedTarget) => {
+    setFireflyGuideOn(true);
+    if (target.kind === 'stall' && typeof target.stallIndex === 'number') {
+      setSelectedStallIndex(target.stallIndex);
+      sceneRef.current?.flyToStall(target.stallIndex);
+      return;
+    }
+    if (target.kind === 'dinh-chest') {
+      handleOpenDinh();
+      return;
+    }
+    if (target.kind === 'lixi' && typeof target.lixiIndex === 'number') {
+      setSelectedStallIndex(null);
+      sceneRef.current?.flyToLixi(target.lixiIndex);
+      return;
+    }
+    if (gameplay.lixiTurns <= 0 && gameplay.openedLixiIndices.length < TET_LIXI_COUNT) {
+      setQuestOpen(true);
+    } else {
+      handleOpenAoSen();
+    }
+  };
+
+  const handleWalkInput = (input: Partial<WalkInputState>) => {
+    sceneRef.current?.setWalkInput(input);
+  };
+
+  const handleResetGameplay = () => {
+    const fresh = createInitialGameplayState();
+    setGameplay(fresh);
+    setLixiToast(null);
+    sceneRef.current?.resetAllLixi();
+    sceneRef.current?.setCompletedQuestStalls([]);
+    sceneRef.current?.syncPondLanterns(0);
+  };
+
   const selectedStall = selectedStallIndex !== null ? STALLS[selectedStallIndex] : null;
   const selectedNpc = selectedStall ? TET_NPCS[selectedStall.who] : null;
-  const lixiRemaining = TET_LIXI_COUNT - collectedLixi.length;
+  const selectedStallQuest = selectedStall ? getQuestByStallIndex(selectedStall.index) : null;
+  const selectedQuestCompleted =
+    selectedStallQuest !== null && gameplay.completedQuestStalls.includes(selectedStallQuest.stallIndex);
+  const activeQuizQuest = quizStallIndex !== null ? getQuestByStallIndex(quizStallIndex) : null;
+  const lixiRemaining = Math.max(0, TET_LIXI_COUNT - gameplay.openedLixiIndices.length);
 
   return (
     <main
@@ -223,8 +483,11 @@ export default function App() {
       className="relative h-screen w-screen overflow-hidden bg-[#0e0a19]"
       data-mood={mood}
       data-preset={activePreset}
+      data-camera-mode={cameraMode}
       data-fullscreen={isFullscreen ? 'true' : 'false'}
       data-lixi-remaining={lixiRemaining}
+      data-xp={gameplay.xp}
+      data-quests-completed={gameplay.completedQuestStalls.length}
     >
       {/* Dedicated isolated WebGL canvas container */}
       <div
@@ -236,14 +499,64 @@ export default function App() {
       {/* Minimal Top-Left Title — Hidden in cinema fullscreen to keep the entire 3D canvas unobstructed */}
       {!cinemaFullscreen && (
         <header className="pointer-events-none fixed left-5 top-4 z-10 max-w-sm">
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#fbf3e4] sm:text-[26px]" style={{ textShadow: '0 2px 14px rgba(0,0,0,0.65)' }}>
+          <h1
+            className="font-display text-2xl font-semibold tracking-tight text-[#fbf3e4] sm:text-[26px]"
+            style={{ textShadow: '0 2px 14px rgba(0,0,0,0.65)' }}
+          >
             Chợ Quê Đêm 30
           </h1>
           <p className="mt-0.5 text-xs text-[#dfd2be]" style={{ textShadow: '0 1px 10px rgba(0,0,0,0.8)' }}>
             learn-and-earn · Bản thiết kế 3D mới · Lì xì{' '}
-            <span className="font-mono-num text-[#f5d27b]">{lixiRemaining}/{TET_LIXI_COUNT}</span>
+            <span className="font-mono-num text-[#f5d27b]">
+              {lixiRemaining}/{TET_LIXI_COUNT}
+            </span>
           </p>
         </header>
+      )}
+
+      {/* Compact Newbie Mini Quest Tracker + Firefly Path Guide */}
+      {!cinemaFullscreen && (
+        <MiniQuestCornerCard
+          state={gameplay}
+          guidedTarget={guidedTarget}
+          fireflyGuideOn={fireflyGuideOn}
+          onToggleFireflyGuide={() => setFireflyGuideOn((v) => !v)}
+          onNavigateToTarget={handleNavigateToTarget}
+          onOpenQuestDrawer={() => setQuestOpen(true)}
+        />
+      )}
+
+      {/* Eye-level Village Walk Overlay & D-Pad */}
+      {!cinemaFullscreen && cameraMode === 'walk' && (
+        <WalkModeOverlay
+          onWalkInput={handleWalkInput}
+          onExitWalk={handleToggleWalkMode}
+        />
+      )}
+
+      {/* Top-Right Learn-and-Earn Gameplay HUD */}
+      {!cinemaFullscreen && (
+        <TetHudBar
+          state={gameplay}
+          questOpen={questOpen}
+          onToggleQuest={() => setQuestOpen((v) => !v)}
+          onOpenDinh={handleOpenDinh}
+          onOpenAoSen={handleOpenAoSen}
+        />
+      )}
+
+      {/* Toggleable Sắm Tết Quest & Lesson Simulation Drawer */}
+      {!cinemaFullscreen && (
+        <TetQuestDrawer
+          open={questOpen}
+          state={gameplay}
+          onClose={() => setQuestOpen(false)}
+          onCompleteLesson={handleCompleteLesson}
+          onSelectStallQuest={handleSelectStallQuest}
+          onOpenDinh={handleOpenDinh}
+          onOpenAoSen={handleOpenAoSen}
+          onResetProgress={handleResetGameplay}
+        />
       )}
 
       {/* Floating Exit Fullscreen button shown whenever UI dock is hidden during fullscreen */}
@@ -260,12 +573,17 @@ export default function App() {
         </button>
       )}
 
-      {/* Lì Xì Opened Notification Toast */}
+      {/* Event & Lì Xì Notification Toast */}
       {lixiToast && (
         <div
-          className="fixed left-1/2 top-5 z-30 w-[min(360px,90vw)] -translate-x-1/2 rounded-xl border border-[#f2c863]/45 px-4 py-3 text-center shadow-2xl"
-          style={{ backgroundColor: 'rgba(118, 22, 18, 0.95)' }}
+          className={`fixed left-1/2 top-16 z-30 w-[min(380px,90vw)] -translate-x-1/2 rounded-xl border px-4 py-3 text-center shadow-2xl ${
+            lixiToast.tone === 'warn' ? 'border-[#ff968a]/55' : 'border-[#f2c863]/50'
+          }`}
+          style={{
+            backgroundColor: lixiToast.tone === 'warn' ? 'rgba(66, 22, 26, 0.96)' : 'rgba(118, 22, 18, 0.95)',
+          }}
           role="status"
+          data-testid="tet-toast"
         >
           <p className="font-display text-lg font-semibold text-[#ffe494]">{lixiToast.title}</p>
           <p className="mt-0.5 text-xs text-[#f6dfd5]">{lixiToast.detail}</p>
@@ -278,6 +596,8 @@ export default function App() {
         onToggleCollapse={() => setDockCollapsed((v) => !v)}
         activePreset={activePreset}
         onSelectPreset={handleSelectPreset}
+        cameraMode={cameraMode}
+        onToggleWalkMode={handleToggleWalkMode}
         mood={mood}
         onSelectMood={handleSelectMood}
         fireworks={fireworks}
@@ -297,22 +617,42 @@ export default function App() {
         storyBanner={
           selectedStall ? (
             <div
-              className="pointer-events-auto mb-2 flex w-[min(560px,94vw)] items-start justify-between gap-4 rounded-xl border border-[#e6b85c]/25 px-4 py-2.5 text-left shadow-xl"
+              className="pointer-events-auto mb-2 flex w-[min(580px,94vw)] items-start justify-between gap-4 rounded-xl border border-[#e6b85c]/25 px-4 py-2.5 text-left shadow-xl"
               style={{ backgroundColor: 'rgba(18, 13, 27, 0.92)' }}
             >
-              <div>
+              <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-medium text-[#e6b85c]">
                   {selectedStall.label} · {selectedNpc ? selectedNpc.name : selectedStall.vendorName}
                 </p>
                 <p className="mt-0.5 text-xs leading-relaxed text-[#e9e1d2]">
                   {selectedNpc ? selectedNpc.story : selectedStall.subtitle}
                 </p>
+                {selectedStallQuest && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {selectedQuestCompleted ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-[#8ad078]/35 bg-[#1b2c1d] px-2.5 py-1 text-[11px] font-medium text-[#b9eba9]">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Đã sắm {selectedStallQuest.itemName}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setQuizStallIndex(selectedStall.index)}
+                        data-testid="banner-start-quiz"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#e6b85c] px-3 py-1 text-[11px] font-semibold text-[#1a1206] transition-colors hover:bg-[#f1c772]"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Sắm {selectedStallQuest.itemName} (+{selectedStallQuest.rewardXp * gameplay.xpBoostMultiplier} XP)
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedStallIndex(null)}
                 aria-label="Đóng thông tin gian hàng"
-                className="rounded p-1 text-[#b8ae9c] transition-colors hover:bg-white/10 hover:text-white shrink-0"
+                className="shrink-0 rounded p-1 text-[#b8ae9c] transition-colors hover:bg-white/10 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -321,8 +661,35 @@ export default function App() {
         }
       />
 
+      {/* Interactive Modals */}
+      <StallQuizModal
+        key={activeQuizQuest ? activeQuizQuest.id : 'none'}
+        quest={activeQuizQuest}
+        completed={activeQuizQuest ? gameplay.completedQuestStalls.includes(activeQuizQuest.stallIndex) : false}
+        xpBoostMultiplier={gameplay.xpBoostMultiplier}
+        onAnswer={handleAnswerQuiz}
+        onClose={() => setQuizStallIndex(null)}
+      />
+
+      <DinhLangModal
+        open={dinhOpen}
+        state={gameplay}
+        onDrawFortune={handleDrawFortune}
+        onClaimGrandChest={handleClaimGrandChest}
+        onClose={() => setDinhOpen(false)}
+      />
+
+      <AoSenLanternModal
+        open={aoSenOpen}
+        state={gameplay}
+        onReleaseLantern={handleReleaseLantern}
+        onClose={() => setAoSenOpen(false)}
+      />
+
       {/* Developer Handoff Modal */}
       <HandoffModal open={handoffOpen} onClose={() => setHandoffOpen(false)} />
     </main>
   );
 }
+
+
