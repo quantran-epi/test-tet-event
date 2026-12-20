@@ -15,6 +15,7 @@ import {
   buildBambooFence,
   buildBambooGrove,
   buildBanyanTree,
+  buildBlossomTree,
   buildCayNeu,
   buildDinhLang,
   buildDistantHouse,
@@ -727,6 +728,56 @@ export function mountTetMarketScene(
     }
   });
 
+  // 5a. Planted courtyard & garden Cây Đào (pink peach) and Cây Mai (golden apricot) framing village houses
+  const houseYardBlossoms: Array<[number, number, 'dao' | 'mai', number]> = [
+    [-19.5, 0.4, 'dao', 1.16],
+    [-23.2, -0.6, 'mai', 1.24],
+    [-19.8, 3.2, 'mai', 1.12],
+    [-19.0, 9.6, 'dao', 1.1],
+    [-15.8, 14.2, 'dao', 1.22],
+    [-9.0, 13.4, 'mai', 1.14],
+    [19.6, 0.5, 'mai', 1.18],
+    [22.8, -5.0, 'dao', 1.22],
+    [19.5, 3.0, 'dao', 1.12],
+    [20.0, 9.4, 'mai', 1.16],
+    [9.2, 13.2, 'dao', 1.15],
+    [15.8, 14.4, 'mai', 1.2],
+    [-20.4, -11.2, 'mai', 1.24],
+    [-14.6, -15.4, 'dao', 1.18],
+    [20.6, -11.0, 'dao', 1.24],
+    [14.8, -15.2, 'mai', 1.18],
+    [-13.8, 22.8, 'dao', 1.15],
+    [-7.2, 22.4, 'mai', 1.1],
+    [7.2, 22.4, 'dao', 1.12],
+    [14.0, 22.8, 'mai', 1.18],
+    [-27.2, -1.6, 'dao', 1.2],
+    [27.6, -1.8, 'mai', 1.22],
+    [-24.8, 22.0, 'mai', 1.18],
+    [24.8, 22.0, 'dao', 1.18],
+    [-6.8, 40.6, 'dao', 1.14],
+    [7.0, 40.6, 'mai', 1.14],
+    [-39.8, 2.8, 'mai', 1.2],
+    [39.8, 2.8, 'dao', 1.2],
+    [-39.8, 15.4, 'dao', 1.16],
+    [39.8, 15.4, 'mai', 1.16],
+    [-22.6, 40.2, 'mai', 1.16],
+    [22.8, 40.2, 'dao', 1.16],
+    [-4.6, 14.8, 'dao', 1.06],
+    [4.6, 14.8, 'mai', 1.06],
+  ];
+  houseYardBlossoms.forEach(([bx, bz, kind, sc], bi) => {
+    if (isNearRoad(bx, bz, 1.85)) return;
+    const bt = buildBlossomTree(mats, kind, {
+      potted: false,
+      scale: sc,
+      seed: bi * 13 + 7,
+      density: 'rich',
+    });
+    bt.position.set(bx, getVillageHeight(bx, bz), bz);
+    bt.rotation.y = (bi * 1.37) % (Math.PI * 2);
+    scene.add(bt);
+  });
+
   // 5b. Household Đường Lâm laterite gate arches (cổng ngõ đá ong) along village lanes
   [
     { x: -17.3, z: -2.9, ry: 1.42 },
@@ -915,20 +966,32 @@ export function mountTetMarketScene(
       cottage.rotation.y = Math.atan2(-hx, -hz) + (rand() - 0.5) * 0.85;
       scene.add(cottage);
 
-      // Garden trees separating individual village lots
-      if (rand() < 0.78) {
+      // Garden trees & festive Tết đào/mai blossoms separating individual village lots
+      if (rand() < 0.86) {
         const side = rand() < 0.5 ? -1 : 1;
         const tx = hx + side * (w * 0.72 + 0.9 + rand() * 1.4);
         const tz = hz + (rand() - 0.5) * 2.8;
         if (!isNearRoad(tx, tz, 2.2)) {
           const ty = getVillageHeight(tx, tz);
-          const tree = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(0.95 + rand() * 0.65, 1),
-            ridgeFoliageMat
-          );
-          tree.scale.set(1.15, 0.88, 1.05);
-          tree.position.set(tx, ty + 0.82, tz);
-          scene.add(tree);
+          if (dist < 62 && rand() < 0.5) {
+            const bt = buildBlossomTree(mats, rand() < 0.52 ? 'dao' : 'mai', {
+              potted: false,
+              scale: 0.94 + rand() * 0.42,
+              seed: placedHouses.length * 19 + i,
+              density: 'compact',
+            });
+            bt.position.set(tx, ty, tz);
+            bt.rotation.y = rand() * Math.PI * 2;
+            scene.add(bt);
+          } else {
+            const tree = new THREE.Mesh(
+              new THREE.DodecahedronGeometry(0.95 + rand() * 0.65, 1),
+              ridgeFoliageMat
+            );
+            tree.scale.set(1.15, 0.88, 1.05);
+            tree.position.set(tx, ty + 0.82, tz);
+            scene.add(tree);
+          }
         }
       }
     }
@@ -1566,7 +1629,7 @@ export function mountTetMarketScene(
   renderer.domElement.addEventListener('pointerup', onPointerUp);
   renderer.domElement.addEventListener('pointermove', onPointerMove);
 
-  /* ---------- Resize Handling ---------- */
+  /* ---------- Resize & Fullscreen Handling ---------- */
   const onResize = () => {
     const w = container.clientWidth || 1280;
     const h = container.clientHeight || 720;
@@ -1575,6 +1638,9 @@ export function mountTetMarketScene(
     renderer.setSize(w, h);
   };
   window.addEventListener('resize', onResize);
+  document.addEventListener('fullscreenchange', onResize);
+  const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+  resizeObserver?.observe(container);
 
   /* ---------- Main Render Loop with Software-WebGL afterDraw Pacing ---------- */
   let frameId = 0;
@@ -2101,6 +2167,8 @@ export function mountTetMarketScene(
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('fullscreenchange', onResize);
+      resizeObserver?.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);

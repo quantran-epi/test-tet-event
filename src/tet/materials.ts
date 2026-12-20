@@ -127,6 +127,7 @@ export interface TetMaterials {
   foliageMid: THREE.MeshStandardMaterial;
   foliageLight: THREE.MeshStandardMaterial;
   peachPetal: THREE.MeshStandardMaterial;
+  maiPetal: THREE.MeshStandardMaterial;
   aoDiscTex: THREE.CanvasTexture;
   glowDiscTex: THREE.CanvasTexture;
   softDotTex: THREE.CanvasTexture;
@@ -1318,9 +1319,19 @@ export function createTetMaterials(renderer: THREE.WebGLRenderer): TetMaterials 
     peachPetal: track(
       new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        emissive: new THREE.Color(0x301018),
-        emissiveIntensity: 0.24,
-        roughness: 0.62,
+        emissive: new THREE.Color(0x3a1220),
+        emissiveIntensity: 0.28,
+        roughness: 0.6,
+        metalness: 0.0,
+        side: THREE.DoubleSide,
+      })
+    ),
+    maiPetal: track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: new THREE.Color(0x4f3806),
+        emissiveIntensity: 0.3,
+        roughness: 0.56,
         metalness: 0.0,
         side: THREE.DoubleSide,
       })

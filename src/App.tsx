@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Minimize2, X } from 'lucide-react';
 import {
   STALLS,
   TET_LIXI_COUNT,
@@ -20,6 +20,7 @@ interface LixiToast {
 }
 
 export default function App() {
+  const mainRef = useRef<HTMLElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<TetSceneHandle | null>(null);
   const audioRef = useRef<TetAudioEngine | null>(null);
@@ -31,11 +32,14 @@ export default function App() {
   const [musicOn, setMusicOn] = useState(false);
   const [musicTrack, setMusicTrack] = useState<TetTrackId>('dem-xuan');
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [cinemaFullscreen, setCinemaFullscreen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [collectedLixi, setCollectedLixi] = useState<number[]>([]);
   const [selectedStallIndex, setSelectedStallIndex] = useState<number | null>(null);
   const [lixiToast, setLixiToast] = useState<LixiToast | null>(null);
 
+  const isFullscreen = nativeFullscreen || cinemaFullscreen;
   const onTapRef = useRef<(ev: SceneTapEvent) => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
 
@@ -66,6 +70,38 @@ export default function App() {
     }
   };
 
+  const handleToggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement || cinemaFullscreen) {
+      setCinemaFullscreen(false);
+      setDockCollapsed(false);
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      return;
+    }
+    const target = mainRef.current ?? document.documentElement;
+    if (typeof target.requestFullscreen === 'function') {
+      try {
+        const res = target.requestFullscreen();
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            setCinemaFullscreen(true);
+            setDockCollapsed(true);
+          });
+        }
+      } catch {
+        setCinemaFullscreen(true);
+        setDockCollapsed(true);
+      }
+    } else {
+      setCinemaFullscreen(true);
+      setDockCollapsed(true);
+    }
+  }, [cinemaFullscreen]);
+
+  const toggleFullscreenRef = useRef(handleToggleFullscreen);
+  toggleFullscreenRef.current = handleToggleFullscreen;
+
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
@@ -79,11 +115,18 @@ export default function App() {
     const audio = createTetAudioEngine();
     audioRef.current = audio;
 
-    // Keyboard shortcut H to toggle Cinema Mode, M to toggle Tết music
+    const onFullscreenChange = () => {
+      setNativeFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+
+    // Keyboard shortcuts: H Cinema dock, F Fullscreen, M Tết music, Esc close/exit
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((prev) => !prev);
+      } else if (e.key === 'f' || e.key === 'F') {
+        toggleFullscreenRef.current();
       } else if (e.key === 'm' || e.key === 'M') {
         if (audio.isPlaying()) {
           audio.stop();
@@ -94,12 +137,17 @@ export default function App() {
       } else if (e.key === 'Escape') {
         setHandoffOpen(false);
         setSelectedStallIndex(null);
+        setCinemaFullscreen((was) => {
+          if (was) setDockCollapsed(false);
+          return false;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
 
     return () => {
       window.removeEventListener('keydown', onKey);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       audio.dispose();
       audioRef.current = null;
@@ -171,9 +219,11 @@ export default function App() {
 
   return (
     <main
+      ref={mainRef}
       className="relative h-screen w-screen overflow-hidden bg-[#0e0a19]"
       data-mood={mood}
       data-preset={activePreset}
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
       data-lixi-remaining={lixiRemaining}
     >
       {/* Dedicated isolated WebGL canvas container */}
@@ -183,16 +233,32 @@ export default function App() {
         data-testid="tet-canvas-mount"
       />
 
-      {/* Minimal Top-Left Title — Unobstructed viewport, zero pills, zero pulsing dots */}
-      <header className="pointer-events-none fixed left-5 top-4 z-10 max-w-sm">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-[#fbf3e4] sm:text-[26px]" style={{ textShadow: '0 2px 14px rgba(0,0,0,0.65)' }}>
-          Chợ Quê Đêm 30
-        </h1>
-        <p className="mt-0.5 text-xs text-[#dfd2be]" style={{ textShadow: '0 1px 10px rgba(0,0,0,0.8)' }}>
-          learn-and-earn · Bản thiết kế 3D mới · Lì xì{' '}
-          <span className="font-mono-num text-[#f5d27b]">{lixiRemaining}/{TET_LIXI_COUNT}</span>
-        </p>
-      </header>
+      {/* Minimal Top-Left Title — Hidden in cinema fullscreen to keep the entire 3D canvas unobstructed */}
+      {!cinemaFullscreen && (
+        <header className="pointer-events-none fixed left-5 top-4 z-10 max-w-sm">
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-[#fbf3e4] sm:text-[26px]" style={{ textShadow: '0 2px 14px rgba(0,0,0,0.65)' }}>
+            Chợ Quê Đêm 30
+          </h1>
+          <p className="mt-0.5 text-xs text-[#dfd2be]" style={{ textShadow: '0 1px 10px rgba(0,0,0,0.8)' }}>
+            learn-and-earn · Bản thiết kế 3D mới · Lì xì{' '}
+            <span className="font-mono-num text-[#f5d27b]">{lixiRemaining}/{TET_LIXI_COUNT}</span>
+          </p>
+        </header>
+      )}
+
+      {/* Floating Exit Fullscreen button shown whenever UI dock is hidden during fullscreen */}
+      {isFullscreen && dockCollapsed && (
+        <button
+          type="button"
+          onClick={handleToggleFullscreen}
+          aria-label="Thoát toàn màn hình"
+          className="fixed right-4 top-4 z-30 inline-flex items-center gap-1.5 rounded-lg border border-[#e6b85c]/35 px-3 py-1.5 text-xs font-medium text-[#f5d380] shadow-xl transition-colors hover:text-white"
+          style={{ backgroundColor: 'rgba(18, 13, 27, 0.88)' }}
+        >
+          <Minimize2 className="h-3.5 w-3.5" />
+          Thoát toàn màn hình
+        </button>
+      )}
 
       {/* Lì Xì Opened Notification Toast */}
       {lixiToast && (
@@ -225,6 +291,8 @@ export default function App() {
         lixiRemaining={lixiRemaining}
         lixiTotal={TET_LIXI_COUNT}
         onResetLixi={handleResetLixi}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
         onOpenHandoff={() => setHandoffOpen(true)}
         storyBanner={
           selectedStall ? (

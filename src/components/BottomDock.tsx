@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ChevronDown, ChevronUp, Code2, Music, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, ChevronUp, Code2, Maximize2, Minimize2, Music, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
 import { CAMERA_PRESETS, MOOD_CONFIGS, type LightingMood } from '../tet/layout';
 import { TET_TRACKS, type TetTrackId } from '../tet/audio';
 
@@ -21,6 +21,8 @@ interface BottomDockProps {
   lixiRemaining: number;
   lixiTotal: number;
   onResetLixi: () => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onOpenHandoff: () => void;
   storyBanner?: ReactNode;
 }
@@ -45,12 +47,14 @@ export function BottomDock({
   lixiRemaining,
   lixiTotal,
   onResetLixi,
+  isFullscreen,
+  onToggleFullscreen,
   onOpenHandoff,
   storyBanner,
 }: BottomDockProps) {
   const currentTrackLabel = TET_TRACKS.find((t) => t.id === musicTrack)?.label ?? 'Đêm Xuân';
   return (
-    <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 flex w-[min(1120px,96vw)] -translate-x-1/2 flex-col items-center">
+    <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 flex w-[min(1320px,97vw)] -translate-x-1/2 flex-col items-center">
       {!collapsed && storyBanner}
 
       {/* Collapse / Expand toggle */}
@@ -74,7 +78,7 @@ export function BottomDock({
       >
         <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
           {/* Camera Presets */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 md:pb-0" role="tablist" aria-label="Góc nhìn camera">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5 md:pb-0" role="tablist" aria-label="Góc nhìn camera">
             {CAMERA_PRESETS.map((p) => {
               const active = activePreset === p.id;
               return (
@@ -84,7 +88,7 @@ export function BottomDock({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onSelectPreset(p.id)}
-                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-[#e6b85c] text-[#1a1206]'
                       : 'text-[#cfc4b2] hover:bg-white/8 hover:text-[#faf4e8]'
@@ -96,10 +100,10 @@ export function BottomDock({
             })}
           </div>
 
-          <div className="hidden h-5 w-px bg-white/12 md:block" aria-hidden="true" />
+          <div className="hidden h-5 w-px shrink-0 bg-white/12 md:block" aria-hidden="true" />
 
           {/* Mood, Toggles & Developer Handoff */}
-          <div className="flex flex-wrap items-center justify-between gap-2 md:flex-nowrap md:justify-end">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 md:flex-nowrap md:justify-end">
             <div className="flex items-center rounded-md border border-white/10 bg-[#0d0914] p-0.5" role="group" aria-label="Ánh sáng">
               {MOOD_LIST.map((m) => {
                 const active = mood === m;
@@ -192,6 +196,22 @@ export function BottomDock({
                   <RotateCcw className="h-3.5 w-3.5" />
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                aria-pressed={isFullscreen}
+                aria-label={isFullscreen ? 'Thoát toàn màn hình' : 'Mở toàn màn hình'}
+                title={isFullscreen ? 'Thu nhỏ (F / Esc)' : 'Toàn màn hình (F)'}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  isFullscreen
+                    ? 'border-[#e6b85c]/45 bg-[#e6b85c]/14 text-[#f5d380]'
+                    : 'border-white/12 text-[#a89c8a] hover:text-white'
+                }`}
+              >
+                {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                <span className="hidden xl:inline">{isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
+              </button>
 
               <button
                 type="button"

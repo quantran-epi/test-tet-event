@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TetMaterials } from './materials';
 
 function seededRand(seed: number): () => number {
@@ -952,14 +953,53 @@ export function buildVillageHouse(
     g.add(l);
   }
 
-  // Optional red Tết scroll beside the main entrance for festive variety
-  if (seed % 2 === 0 && variant !== 'nha-tranh') {
-    const sL = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.92), mats.makeScrollMaterial('福'));
-    sL.position.set(-doorW * 0.58, plinthH + 1.05, depth / 2 + 0.06);
-    const sR = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.92), mats.makeScrollMaterial('壽'));
-    sR.position.set(doorW * 0.58, plinthH + 1.05, depth / 2 + 0.06);
-    g.add(sL, sR);
+  // Festive crimson câu đối scrolls, hoành phi banner, hanging dây pháo firecrackers, khánh charms & marigold pots
+  const decor = getHouseTetDecorAssets(mats);
+  const scrollPair = decor.scrollPairs[seed % decor.scrollPairs.length];
+  const scrollX = doorW * 0.5 + 0.17;
+  const scrollY = plinthH + 1.02;
+  const scrollZ = depth / 2 + 0.055;
+
+  [-1, 1].forEach((side) => {
+    const sg = new THREE.Group();
+    const mat = side < 0 ? scrollPair[0] : scrollPair[1];
+    const cloth = new THREE.Mesh(decor.scrollPlaneGeo, mat);
+    const topRod = new THREE.Mesh(decor.scrollRodGeo, mats.woodDark);
+    topRod.position.y = 0.55;
+    const botRod = new THREE.Mesh(decor.scrollRodGeo, mats.gold);
+    botRod.position.y = -0.55;
+    const tassel = new THREE.Mesh(decor.tasselGeo, mats.lacquerRed);
+    tassel.position.y = -0.66;
+    sg.add(cloth, topRod, botRod, tassel);
+    sg.position.set(side * scrollX, scrollY, scrollZ);
+    g.add(sg);
+  });
+
+  // Outer porch pillar câu đối banners on 3-bay tiled houses for classic Tết courtyard grandeur
+  if (variant === 'ba-gian-tile') {
+    [-width * 0.44, width * 0.44].forEach((cx, idx) => {
+      const colBanner = new THREE.Mesh(
+        decor.pillarScrollGeo,
+        idx === 0 ? scrollPair[0] : scrollPair[1]
+      );
+      colBanner.position.set(cx, plinthH + wallH * 0.46, depth / 2 + 0.875);
+      g.add(colBanner);
+    });
   }
+
+  // Crimson & gold Hoành Phi lintel banner above main entrance
+  const lintelBanner = new THREE.Mesh(
+    decor.hoanhPhiGeo,
+    decor.hoanhPhiMats[seed % decor.hoanhPhiMats.length]
+  );
+  lintelBanner.position.set(0, plinthH + doorH + 0.2, depth / 2 + 0.065);
+  g.add(lintelBanner);
+
+  // Lucky diamond "Phúc" medallion mounted on the front door center
+  const doorDiamond = new THREE.Mesh(decor.diamondGeo, decor.diamondMat);
+  doorDiamond.position.set(0, plinthH + doorH * 0.52, depth / 2 + 0.08);
+  doorDiamond.rotation.z = Math.PI / 4;
+  g.add(doorDiamond);
 
   // Bright warm porch incandescent bulbs + subtle front-yard warm glow pool on every village house
   const porchZ = depth / 2 + (variant === 'ba-gian-tile' ? 0.92 : isThatch ? 0.62 : 0.46);
@@ -972,6 +1012,106 @@ export function buildVillageHouse(
     bulb.position.set(bx, roofY - 0.14, porchZ);
     g.add(bulb);
   });
+
+  // Hanging crimson & gold Dây Pháo (firecracker strings) & lucky Khánh charms along porch eaves
+  const phaoHooks: Array<[number, number, number]> =
+    variant === 'nha-chu-l'
+      ? [
+          [-width * 0.36, roofY - 0.16, depth / 2 + 0.48],
+          [width * 0.5 - width * 0.42 * 0.5, plinthH + wallH * 0.78 - 0.16, depth / 2 + depth * 0.85 + 0.24],
+        ]
+      : variant === 'ba-gian-tile'
+      ? [
+          [-width * 0.22, roofY - 0.16, depth / 2 + 0.92],
+          [width * 0.22, roofY - 0.16, depth / 2 + 0.92],
+        ]
+      : variant === 'nha-tranh'
+      ? [
+          [-width * 0.43, roofY - 0.18, depth / 2 + 0.66],
+          [width * 0.43, roofY - 0.18, depth / 2 + 0.66],
+        ]
+      : [
+          [-width * 0.41, roofY - 0.16, depth / 2 + 0.52],
+          [width * 0.41, roofY - 0.16, depth / 2 + 0.52],
+        ];
+
+  phaoHooks.forEach(([px, py, pz], pi) => {
+    // Alternate full firecracker strings (both sides or one firecracker + one lucky khánh medallion)
+    if (pi === 0 || seed % 2 === 0) {
+      const phao = buildFirecrackerString(mats, decor);
+      phao.position.set(px, py, pz);
+      phao.rotation.y = pi === 0 ? 0.25 : -0.25;
+      g.add(phao);
+    } else {
+      const khanh = buildLuckyKhanh(mats, decor);
+      khanh.position.set(px, py, pz);
+      g.add(khanh);
+    }
+  });
+
+  // Extra corner silk lanterns hanging under outer porch eaves on single-lantern variants
+  if (variant !== 'nha-hai-tang') {
+    [-width * 0.5 - 0.08, width * 0.5 + 0.08].forEach((lx, li) => {
+      if (variant === 'nha-chu-l' && li === 1) return;
+      const eaveLantern = createLantern(mats, li === 0 ? 'red' : 'gold', 0.52);
+      eaveLantern.position.set(lx, roofY - 0.24, porchZ - 0.06);
+      g.add(eaveLantern);
+    });
+  }
+
+  // Festive potted Cây Đào & Cây Mai flanking every village house porch (clear of doors, columns & L-wings)
+  const leftKind: 'dao' | 'mai' = seed % 3 === 2 ? 'mai' : 'dao';
+  const rightKind: 'dao' | 'mai' = seed % 3 === 1 ? 'dao' : 'mai';
+  const potPlacements: Array<{ x: number; z: number; kind: 'dao' | 'mai'; scale: number; sOff: number }> =
+    variant === 'nha-chu-l'
+      ? [
+          { x: -width * 0.2, z: depth * 0.5 + 0.78, kind: leftKind, scale: 0.68, sOff: 1 },
+          { x: width * 0.5 + 0.56, z: depth * 0.5 + 0.62, kind: rightKind, scale: 0.74, sOff: 2 },
+        ]
+      : variant === 'ba-gian-tile'
+      ? [
+          { x: -width * 0.34, z: depth * 0.5 + 1.28, kind: leftKind, scale: 0.74, sOff: 1 },
+          { x: width * 0.34, z: depth * 0.5 + 1.28, kind: rightKind, scale: 0.68, sOff: 2 },
+        ]
+      : variant === 'nha-tranh'
+      ? [
+          { x: -width * 0.34, z: depth * 0.5 + 1.02, kind: leftKind, scale: 0.68, sOff: 1 },
+          { x: width * 0.34, z: depth * 0.5 + 1.02, kind: rightKind, scale: 0.64, sOff: 2 },
+        ]
+      : [
+          { x: -width * 0.34, z: depth * 0.5 + 0.68, kind: leftKind, scale: 0.72, sOff: 1 },
+          { x: width * 0.34, z: depth * 0.5 + 0.68, kind: rightKind, scale: 0.66, sOff: 2 },
+        ];
+
+  potPlacements.forEach((pp) => {
+    const bt = buildBlossomTree(mats, pp.kind, {
+      potted: true,
+      scale: pp.scale,
+      seed: seed * 17 + pp.sOff,
+      density: 'rich',
+    });
+    bt.position.set(pp.x, 0, pp.z);
+    bt.rotation.y = (pp.sOff === 1 ? 0.35 : -0.45) + (rand() - 0.5) * 0.5;
+    g.add(bt);
+  });
+
+  // Low golden chrysanthemum / marigold pots tucked beside front steps (clear of doorway)
+  if (variant !== 'nha-chu-l') {
+    [-doorW * 0.68, doorW * 0.68].forEach((mx) => {
+      const mPot = new THREE.Group();
+      const pot = new THREE.Mesh(decor.miniPotGeo, mats.clay);
+      pot.position.y = 0.09;
+      const leaf = new THREE.Mesh(decor.miniBushGeo, mats.foliageMid);
+      leaf.scale.set(1.0, 0.72, 1.0);
+      leaf.position.y = 0.22;
+      const fl = new THREE.Mesh(decor.miniBloomGeo, decor.marigoldMat);
+      fl.position.y = 0.28;
+      fl.scale.set(1.05, 0.68, 1.05);
+      mPot.add(pot, leaf, fl);
+      mPot.position.set(mx, 0, variant === 'ba-gian-tile' ? depth * 0.5 + 1.05 : depth * 0.5 + 0.42);
+      g.add(mPot);
+    });
+  }
 
   // Soft warm golden light pool spilled onto the front yard right outside each house
   const yardGlow = new THREE.Mesh(
@@ -1074,6 +1214,18 @@ export function buildDistantHouse(
   }
 
   if (opts?.litWindows !== false) {
+    const decor = getHouseTetDecorAssets(mats);
+    // Lightweight crimson câu đối & hanging firecracker string for distant cottages
+    [-width * 0.165, width * 0.165].forEach((sx, si) => {
+      const ds = new THREE.Mesh(decor.distantScrollGeo, decor.scrollPairs[0][si]);
+      ds.position.set(sx, 0.78, depth / 2 + 0.04);
+      g.add(ds);
+    });
+    const dp = buildFirecrackerString(mats, decor);
+    dp.scale.setScalar(0.82);
+    dp.position.set(width * 0.38, wallH - 0.12, depth / 2 + 0.42);
+    g.add(dp);
+
     const bulb = createBareBulb(mats, 1.45);
     bulb.position.set(0, wallH - 0.18, depth / 2 + 0.48);
     g.add(bulb);
@@ -1460,10 +1612,50 @@ export function buildPeachTree(mats: TetMaterials): {
   blossomMeshes.computeBoundingSphere();
   g.add(blossomMeshes);
 
-  // Small decorative red silk lantern & ribbon tags nestled in lower canopy
+  // Decorative silk lanterns & red luck tags nestled in canopy
   const treeLantern = createLantern(mats, 'gold', 0.42);
   treeLantern.position.set(0.68, 1.98, 0.52);
-  g.add(treeLantern);
+  const treeLanternRed = createLantern(mats, 'red', 0.38);
+  treeLanternRed.position.set(-0.62, 1.88, 0.46);
+  g.add(treeLantern, treeLanternRed);
+
+  const wishGeo = new THREE.BoxGeometry(0.055, 0.14, 0.01);
+  [
+    [0.52, 1.62, 0.64],
+    [-0.58, 1.68, 0.58],
+    [0.72, 2.24, -0.34],
+    [-0.68, 2.32, -0.32],
+    [0.25, 2.86, 0.4],
+  ].forEach(([wx, wy, wz], wi) => {
+    const tag = new THREE.Mesh(wishGeo, wi % 2 === 0 ? mats.lacquerRed : mats.gold);
+    tag.position.set(wx, wy, wz);
+    tag.rotation.y = wi * 0.6;
+    g.add(tag);
+  });
+
+  // 3 small glazed ceramic pots / bamboo buckets of peach twigs & marigolds nestled tightly around planter base
+  const miniPotGeo = new THREE.CylinderGeometry(0.14, 0.1, 0.22, 8);
+  const miniGoldMat = new THREE.MeshStandardMaterial({ color: 0xffc632, roughness: 0.58 });
+  const miniBloomMat = new THREE.MeshStandardMaterial({ color: 0xff85ad, roughness: 0.56 });
+  [
+    [0.56, 0.34],
+    [-0.56, 0.32],
+    [0.18, -0.58],
+  ].forEach(([px, pz], pi) => {
+    const mPot = new THREE.Mesh(miniPotGeo, pi === 0 ? mats.ceramicBlueWhite : pi === 1 ? mats.celadon : mats.clay);
+    mPot.position.set(px, 0.11, pz);
+    mPot.castShadow = true;
+    g.add(mPot);
+    const bush = new THREE.Mesh(new THREE.SphereGeometry(0.15, 7, 6), mats.foliageMid);
+    bush.position.set(px, 0.28, pz);
+    g.add(bush);
+    for (let k = 0; k < 6; k++) {
+      const ang = (k / 6) * Math.PI * 2 + pi;
+      const fl = new THREE.Mesh(new THREE.SphereGeometry(0.045, 5, 4), pi % 2 === 0 ? miniGoldMat : miniBloomMat);
+      fl.position.set(px + Math.cos(ang) * 0.11, 0.34 + (k % 2) * 0.05, pz + Math.sin(ang) * 0.11);
+      g.add(fl);
+    }
+  });
 
   // 3 local outer branch tips for the dangling Lì xì envelopes
   const lixiHooks: Array<[number, number, number]> = [
@@ -1473,6 +1665,506 @@ export function buildPeachTree(mats: TetMaterials): {
   ];
 
   return { group: g, lixiHooks, blossomMeshes };
+}
+
+interface BlossomProto {
+  woodGeo: THREE.BufferGeometry;
+  blossomAnchors: THREE.Vector3[];
+  budAnchors: THREE.Vector3[];
+  tagAnchors: Array<[number, number, number]>;
+}
+
+interface BlossomAssets {
+  protos: BlossomProto[];
+  rootGeo: THREE.BufferGeometry;
+  potGeos: THREE.BufferGeometry[];
+  rimGeo: THREE.BufferGeometry;
+  soilGeo: THREE.BufferGeometry;
+  soilMat: THREE.MeshStandardMaterial;
+  flowerGeo: THREE.BufferGeometry;
+  budGeo: THREE.BufferGeometry;
+  wishGeo: THREE.BufferGeometry;
+  aoGeo: THREE.BufferGeometry;
+  aoMat: THREE.MeshBasicMaterial;
+}
+
+const blossomAssetCache = new WeakMap<TetMaterials, BlossomAssets>();
+
+function getBlossomAssets(mats: TetMaterials): BlossomAssets {
+  const existing = blossomAssetCache.get(mats);
+  if (existing) return existing;
+
+  const branchSets: Array<{
+    trunk: Array<[number, number, number]>;
+    branches: Array<Array<[number, number, number]>>;
+  }> = [
+    // 0: Graceful sweeping S-curve (Dáng Long)
+    {
+      trunk: [
+        [0, -0.06, 0],
+        [-0.08, 0.46, 0.06],
+        [0.14, 1.02, -0.05],
+        [-0.05, 1.54, 0.06],
+        [0.11, 1.98, -0.02],
+      ],
+      branches: [
+        [[0.02, 0.88, 0.02], [0.42, 1.12, 0.34], [0.82, 1.36, 0.56], [1.08, 1.62, 0.68]],
+        [[-0.04, 0.98, 0.0], [-0.46, 1.24, 0.28], [-0.84, 1.44, 0.54], [-1.04, 1.64, 0.66]],
+        [[0.08, 1.22, -0.04], [0.48, 1.56, -0.32], [0.86, 1.82, -0.58]],
+        [[-0.02, 1.34, -0.02], [-0.42, 1.68, -0.34], [-0.78, 1.94, -0.56]],
+        [[0.04, 1.56, 0.06], [0.34, 1.94, 0.32], [0.58, 2.24, 0.44]],
+        [[0.11, 1.82, -0.02], [-0.26, 2.14, 0.16], [-0.42, 2.38, 0.06]],
+      ],
+    },
+    // 1: Upright full spreading crown (Dáng Trực)
+    {
+      trunk: [
+        [0, -0.06, 0],
+        [0.06, 0.5, 0.04],
+        [-0.05, 1.08, -0.04],
+        [0.04, 1.64, 0.03],
+        [-0.04, 2.12, -0.02],
+      ],
+      branches: [
+        [[0.04, 0.96, 0.02], [0.5, 1.28, 0.12], [0.92, 1.54, 0.22]],
+        [[-0.04, 1.04, 0.0], [-0.48, 1.34, 0.18], [-0.88, 1.58, 0.28]],
+        [[0.0, 1.18, -0.03], [0.18, 1.5, -0.48], [0.34, 1.8, -0.82]],
+        [[0.02, 1.26, 0.03], [-0.14, 1.54, 0.46], [-0.26, 1.82, 0.82]],
+        [[0.04, 1.52, 0.02], [0.42, 1.88, -0.26], [0.72, 2.16, -0.44]],
+        [[-0.02, 1.62, 0.02], [-0.38, 1.96, -0.24], [-0.66, 2.24, -0.4]],
+        [[-0.04, 1.88, -0.02], [0.18, 2.24, 0.22], [0.22, 2.48, 0.14]],
+      ],
+    },
+    // 2: Leaning rustic garden silhouette (Dáng Hoành / Cổ thụ)
+    {
+      trunk: [
+        [0, -0.06, 0],
+        [0.14, 0.42, 0.1],
+        [0.36, 0.92, 0.2],
+        [0.18, 1.46, 0.06],
+        [-0.06, 1.94, -0.05],
+      ],
+      branches: [
+        [[0.26, 0.82, 0.16], [0.68, 1.02, 0.42], [1.06, 1.24, 0.62]],
+        [[0.32, 0.96, 0.18], [0.74, 1.32, -0.18], [1.02, 1.6, -0.44]],
+        [[0.22, 1.22, 0.08], [-0.24, 1.48, 0.34], [-0.68, 1.72, 0.56]],
+        [[0.16, 1.42, 0.04], [-0.36, 1.74, -0.24], [-0.74, 1.98, -0.46]],
+        [[0.06, 1.64, -0.02], [0.34, 1.98, 0.24], [0.54, 2.28, 0.36]],
+        [[-0.06, 1.82, -0.04], [-0.26, 2.16, 0.08], [-0.36, 2.4, -0.12]],
+      ],
+    },
+  ];
+
+  const protos: BlossomProto[] = branchSets.map((def) => {
+    const parts: THREE.BufferGeometry[] = [];
+    const tCurve = new THREE.CatmullRomCurve3(def.trunk.map((p) => new THREE.Vector3(...p)));
+    parts.push(new THREE.TubeGeometry(tCurve, 12, 0.084, 7, false));
+
+    const blossomAnchors: THREE.Vector3[] = [];
+    const budAnchors: THREE.Vector3[] = [];
+    const tagAnchors: Array<[number, number, number]> = [];
+
+    def.branches.forEach((bPts, bi) => {
+      const bc = new THREE.CatmullRomCurve3(bPts.map((p) => new THREE.Vector3(...p)));
+      parts.push(new THREE.TubeGeometry(bc, 8, bi < 3 ? 0.042 : 0.03, 6, false));
+      const samples = 6;
+      for (let s = 1; s <= samples; s++) {
+        const pt = bc.getPoint(s / samples);
+        blossomAnchors.push(pt);
+        if (s === samples || s === 3) budAnchors.push(pt.clone());
+      }
+      if (bi < 3) {
+        const tip = bc.getPoint(0.86);
+        tagAnchors.push([tip.x, tip.y - 0.08, tip.z]);
+      }
+    });
+
+    const woodGeo = mergeGeometries(parts, false) ?? parts[0];
+    parts.forEach((g) => {
+      if (g !== woodGeo) g.dispose();
+    });
+
+    return { woodGeo, blossomAnchors, budAnchors, tagAnchors };
+  });
+
+  // Flared root spurs for planted ground trees
+  const rootParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.35;
+    const rc = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.24, 0),
+      new THREE.Vector3(Math.cos(a) * 0.16, 0.1, Math.sin(a) * 0.16),
+      new THREE.Vector3(Math.cos(a) * 0.32, -0.04, Math.sin(a) * 0.32),
+    ]);
+    rootParts.push(new THREE.TubeGeometry(rc, 5, 0.036, 5, false));
+  }
+  const rootGeo = mergeGeometries(rootParts, false) ?? rootParts[0];
+  rootParts.forEach((g) => {
+    if (g !== rootGeo) g.dispose();
+  });
+
+  // 2 shared glazed pot profiles (drop -0.06 below y=0 so porch pots never show edge gaps on gentle slopes)
+  const potGeoA = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.2, -0.06),
+      new THREE.Vector2(0.26, 0.04),
+      new THREE.Vector2(0.32, 0.28),
+      new THREE.Vector2(0.38, 0.44),
+      new THREE.Vector2(0.42, 0.48),
+      new THREE.Vector2(0.35, 0.5),
+      new THREE.Vector2(0.31, 0.42),
+    ],
+    9
+  );
+  const potGeoB = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.22, -0.06),
+      new THREE.Vector2(0.34, 0.16),
+      new THREE.Vector2(0.36, 0.36),
+      new THREE.Vector2(0.32, 0.46),
+      new THREE.Vector2(0.38, 0.5),
+      new THREE.Vector2(0.3, 0.49),
+    ],
+    9
+  );
+  const rimGeo = new THREE.TorusGeometry(0.38, 0.016, 6, 14);
+  rimGeo.rotateX(Math.PI / 2);
+  const soilGeo = new THREE.SphereGeometry(0.32, 9, 6);
+  const soilMat = new THREE.MeshStandardMaterial({ color: 0x2c2017, roughness: 0.96 });
+
+  // Shared 5-petal blossom ShapeGeometry (generous bloom size for rich village visibility)
+  const petalShape = new THREE.Shape();
+  for (let p = 0; p < 5; p++) {
+    const a0 = (p / 5) * Math.PI * 2;
+    const aMid = a0 + Math.PI / 5;
+    const rOut = 0.096;
+    const rIn = 0.028;
+    if (p === 0) petalShape.moveTo(Math.cos(a0) * rIn, Math.sin(a0) * rIn);
+    petalShape.quadraticCurveTo(
+      Math.cos(aMid) * rOut * 1.18,
+      Math.sin(aMid) * rOut * 1.18,
+      Math.cos(a0 + (Math.PI * 2) / 5) * rIn,
+      Math.sin(a0 + (Math.PI * 2) / 5) * rIn
+    );
+  }
+  const flowerGeo = new THREE.ShapeGeometry(petalShape, 4);
+  const budGeo = new THREE.DodecahedronGeometry(0.044, 0);
+  const wishGeo = new THREE.BoxGeometry(0.052, 0.13, 0.009);
+  const aoGeo = new THREE.PlaneGeometry(1.55, 1.55);
+  aoGeo.rotateX(-Math.PI / 2);
+  const aoMat = new THREE.MeshBasicMaterial({
+    map: mats.aoDiscTex,
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+  });
+
+  const assets: BlossomAssets = {
+    protos,
+    rootGeo,
+    potGeos: [potGeoA, potGeoB],
+    rimGeo,
+    soilGeo,
+    soilMat,
+    flowerGeo,
+    budGeo,
+    wishGeo,
+    aoGeo,
+    aoMat,
+  };
+  blossomAssetCache.set(mats, assets);
+  return assets;
+}
+
+/**
+ * Builds a reusable festive Cây Đào (pink peach blossom) or Cây Mai (golden yellow apricot blossom)
+ * using shared trunk/branch prototypes and InstancedMesh blossoms for crisp silhouettes & minimal draw calls.
+ */
+export function buildBlossomTree(
+  mats: TetMaterials,
+  kind: 'dao' | 'mai',
+  opts?: {
+    potted?: boolean;
+    scale?: number;
+    seed?: number;
+    density?: 'rich' | 'compact';
+  }
+): THREE.Group {
+  const g = new THREE.Group();
+  const assets = getBlossomAssets(mats);
+  const seed = opts?.seed ?? (kind === 'dao' ? 11 : 23);
+  const rand = seededRand(seed * 193 + (kind === 'mai' ? 79 : 37));
+  const proto = assets.protos[Math.abs(seed) % assets.protos.length];
+  const potted = opts?.potted ?? false;
+  const density = opts?.density ?? 'rich';
+  const yTreeOffset = potted ? 0.44 : 0;
+
+  if (potted) {
+    const potGeo = assets.potGeos[Math.abs(seed) % assets.potGeos.length];
+    const potMat =
+      seed % 3 === 0 ? mats.ceramicBlueWhite : seed % 3 === 1 ? mats.clay : mats.celadon;
+    const pot = new THREE.Mesh(potGeo, potMat);
+    pot.castShadow = true;
+    pot.receiveShadow = true;
+    const rim = new THREE.Mesh(assets.rimGeo, mats.gold);
+    rim.position.y = 0.48;
+    const soil = new THREE.Mesh(assets.soilGeo, assets.soilMat);
+    soil.scale.set(1, 0.25, 1);
+    soil.position.y = 0.43;
+    g.add(pot, rim, soil);
+  } else {
+    const ao = new THREE.Mesh(assets.aoGeo, assets.aoMat);
+    ao.position.y = 0.015;
+    const roots = new THREE.Mesh(assets.rootGeo, mats.peachBark);
+    g.add(ao, roots);
+  }
+
+  const treeBody = new THREE.Group();
+  treeBody.position.y = yTreeOffset;
+
+  const wood = new THREE.Mesh(proto.woodGeo, mats.peachBark);
+  wood.castShadow = density === 'rich';
+  treeBody.add(wood);
+
+  // Lush 5-petal blossoms (InstancedMesh)
+  const flowerCount = density === 'compact' ? 145 : potted ? 340 : 440;
+  const petalMat = kind === 'mai' ? mats.maiPetal : mats.peachPetal;
+  const palette =
+    kind === 'mai'
+      ? [0xffcc12, 0xffdf36, 0xf5ab00, 0xffe864, 0xffbd10]
+      : [0xff5e94, 0xff7da8, 0xf0487e, 0xff9ec0, 0xffbdd4];
+
+  const blossoms = new THREE.InstancedMesh(assets.flowerGeo, petalMat, flowerCount);
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+  const spread = density === 'compact' ? 0.32 : 0.29;
+
+  for (let i = 0; i < flowerCount; i++) {
+    const anchor = proto.blossomAnchors[i % proto.blossomAnchors.length];
+    dummy.position.set(
+      anchor.x + (rand() - 0.5) * spread * 2,
+      anchor.y + (rand() - 0.35) * spread * 1.55,
+      anchor.z + (rand() - 0.5) * spread * 2
+    );
+    dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+    dummy.scale.setScalar((density === 'compact' ? 1.25 : 0.96) + rand() * 0.95);
+    dummy.updateMatrix();
+    blossoms.setMatrixAt(i, dummy.matrix);
+    color.setHex(palette[Math.floor(rand() * palette.length)]);
+    blossoms.setColorAt(i, color);
+  }
+  blossoms.instanceMatrix.needsUpdate = true;
+  if (blossoms.instanceColor) blossoms.instanceColor.needsUpdate = true;
+  blossoms.computeBoundingSphere();
+  treeBody.add(blossoms);
+
+  // Fresh spring green leaf shoots & red Tết luck tags on rich trees
+  if (density === 'rich') {
+    const budCount = proto.budAnchors.length;
+    const buds = new THREE.InstancedMesh(assets.budGeo, mats.foliageLight, budCount);
+    for (let i = 0; i < budCount; i++) {
+      const ba = proto.budAnchors[i];
+      dummy.position.set(
+        ba.x + (rand() - 0.5) * 0.14,
+        ba.y + 0.04 + rand() * 0.08,
+        ba.z + (rand() - 0.5) * 0.14
+      );
+      dummy.rotation.set(rand(), rand(), rand());
+      dummy.scale.set(0.85 + rand() * 0.4, 1.1, 0.85 + rand() * 0.4);
+      dummy.updateMatrix();
+      buds.setMatrixAt(i, dummy.matrix);
+    }
+    buds.instanceMatrix.needsUpdate = true;
+    buds.computeBoundingSphere();
+    treeBody.add(buds);
+
+    proto.tagAnchors.forEach(([tx, ty, tz], ti) => {
+      const tag = new THREE.Mesh(assets.wishGeo, ti % 2 === 0 ? mats.lacquerRed : mats.gold);
+      tag.position.set(tx, ty, tz);
+      tag.rotation.y = ti * 0.7 + rand() * 0.5;
+      treeBody.add(tag);
+    });
+  }
+
+  g.add(treeBody);
+  if (opts?.scale !== undefined && opts.scale !== 1) {
+    g.scale.setScalar(opts.scale);
+  }
+  return g;
+}
+
+interface HouseTetDecorAssets {
+  scrollPairs: Array<[THREE.MeshStandardMaterial, THREE.MeshStandardMaterial]>;
+  hoanhPhiMats: THREE.MeshStandardMaterial[];
+  diamondMat: THREE.MeshStandardMaterial;
+  phaoRedMat: THREE.MeshStandardMaterial;
+  marigoldMat: THREE.MeshStandardMaterial;
+  scrollPlaneGeo: THREE.PlaneGeometry;
+  pillarScrollGeo: THREE.PlaneGeometry;
+  distantScrollGeo: THREE.PlaneGeometry;
+  scrollRodGeo: THREE.CylinderGeometry;
+  tasselGeo: THREE.ConeGeometry;
+  hoanhPhiGeo: THREE.BoxGeometry;
+  diamondGeo: THREE.BoxGeometry;
+  phaoBodyGeo: THREE.BufferGeometry;
+  phaoGoldGeo: THREE.BufferGeometry;
+  khanhBodyGeo: THREE.CylinderGeometry;
+  khanhBorderGeo: THREE.CylinderGeometry;
+  khanhTasselGeo: THREE.ConeGeometry;
+  miniPotGeo: THREE.CylinderGeometry;
+  miniBushGeo: THREE.DodecahedronGeometry;
+  miniBloomGeo: THREE.DodecahedronGeometry;
+}
+
+const houseDecorCache = new WeakMap<TetMaterials, HouseTetDecorAssets>();
+
+function getHouseTetDecorAssets(mats: TetMaterials): HouseTetDecorAssets {
+  const existing = houseDecorCache.get(mats);
+  if (existing) return existing;
+
+  const scrollPairs: Array<[THREE.MeshStandardMaterial, THREE.MeshStandardMaterial]> = [
+    [mats.makeScrollMaterial('福', 'AN KHANG'), mats.makeScrollMaterial('祿', 'THỊNH VƯỢNG')],
+    [mats.makeScrollMaterial('春', 'TÂN XUÂN'), mats.makeScrollMaterial('壽', 'VẠN THỌ')],
+    [mats.makeScrollMaterial('心', 'BÌNH AN'), mats.makeScrollMaterial('德', 'NHƯ Ý')],
+  ];
+  const hoanhPhiMats = [
+    mats.makeSignMaterial('CHÚC MỪNG NĂM MỚI', '#8a1614', '#f7d56c', 512, 128),
+    mats.makeSignMaterial('XUÂN AN KHANG', '#7e1513', '#f5cf64', 512, 128),
+    mats.makeSignMaterial('VẠN SỰ NHƯ Ý', '#8f1916', '#fad870', 512, 128),
+  ];
+  const diamondMat = mats.makeScrollMaterial('福');
+  const phaoRedMat = new THREE.MeshStandardMaterial({
+    color: 0xd9251e,
+    emissive: new THREE.Color(0x4f0a06),
+    emissiveIntensity: 0.28,
+    roughness: 0.42,
+    metalness: 0.04,
+  });
+  const marigoldMat = new THREE.MeshStandardMaterial({
+    color: 0xf6bc24,
+    emissive: new THREE.Color(0x4a2f00),
+    emissiveIntensity: 0.2,
+    roughness: 0.56,
+  });
+
+  const scrollPlaneGeo = new THREE.PlaneGeometry(0.22, 1.06);
+  const pillarScrollGeo = new THREE.PlaneGeometry(0.15, 1.24);
+  const distantScrollGeo = new THREE.PlaneGeometry(0.18, 0.88);
+  const scrollRodGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.27, 6);
+  scrollRodGeo.rotateZ(Math.PI / 2);
+  const tasselGeo = new THREE.ConeGeometry(0.028, 0.16, 6);
+  const hoanhPhiGeo = new THREE.BoxGeometry(1.42, 0.26, 0.035);
+  const diamondGeo = new THREE.BoxGeometry(0.26, 0.26, 0.016);
+
+  // Merge herringbone firecracker tubes + ribbon tassel into 1 red BufferGeometry
+  const redParts: THREE.BufferGeometry[] = [];
+  const goldParts: THREE.BufferGeometry[] = [];
+
+  const headerPlaque = new THREE.CylinderGeometry(0.095, 0.095, 0.028, 6);
+  headerPlaque.rotateX(Math.PI / 2);
+  headerPlaque.translate(0, -0.06, 0);
+  redParts.push(headerPlaque);
+
+  const headerRing = new THREE.TorusGeometry(0.095, 0.014, 5, 12);
+  headerRing.translate(0, -0.06, 0.012);
+  goldParts.push(headerRing);
+
+  const centerCord = new THREE.CylinderGeometry(0.01, 0.01, 1.02, 5);
+  centerCord.translate(0, -0.58, 0);
+  goldParts.push(centerCord);
+
+  const tubeCount = 26;
+  for (let i = 0; i < tubeCount; i++) {
+    const t = i / (tubeCount - 1);
+    const y = -0.16 - t * 0.88;
+    const ang = (i % 2 === 0 ? 1 : -1) * 0.62 + Math.sin(i * 1.9) * 0.18;
+    const yaw = (i % 4) * 0.55;
+
+    const tube = new THREE.CylinderGeometry(0.022, 0.022, 0.135, 6);
+    tube.rotateZ(ang);
+    tube.rotateY(yaw);
+    tube.translate(Math.cos(yaw) * (i % 2 === 0 ? 0.038 : -0.038), y, Math.sin(yaw) * 0.026);
+    redParts.push(tube);
+
+    const cap = new THREE.CylinderGeometry(0.024, 0.024, 0.026, 6);
+    cap.rotateZ(ang);
+    cap.rotateY(yaw);
+    const dirSign = ang >= 0 ? 1 : -1;
+    cap.translate(
+      Math.cos(yaw) * (i % 2 === 0 ? 0.038 : -0.038) + Math.sin(ang) * dirSign * 0.055,
+      y - Math.cos(ang) * 0.055,
+      Math.sin(yaw) * 0.026
+    );
+    goldParts.push(cap);
+  }
+
+  const endBow = new THREE.ConeGeometry(0.042, 0.16, 6);
+  endBow.translate(0, -1.14, 0);
+  redParts.push(endBow);
+
+  const phaoBodyGeo = mergeGeometries(redParts, false) ?? redParts[0];
+  redParts.forEach((p) => {
+    if (p !== phaoBodyGeo) p.dispose();
+  });
+  const phaoGoldGeo = mergeGeometries(goldParts, false) ?? goldParts[0];
+  goldParts.forEach((p) => {
+    if (p !== phaoGoldGeo) p.dispose();
+  });
+
+  const khanhBodyGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.022, 6);
+  khanhBodyGeo.rotateX(Math.PI / 2);
+  const khanhBorderGeo = new THREE.CylinderGeometry(0.125, 0.125, 0.012, 6);
+  khanhBorderGeo.rotateX(Math.PI / 2);
+  const khanhTasselGeo = new THREE.ConeGeometry(0.03, 0.22, 6);
+
+  const miniPotGeo = new THREE.CylinderGeometry(0.13, 0.09, 0.18, 8);
+  const miniBushGeo = new THREE.DodecahedronGeometry(0.14, 0);
+  const miniBloomGeo = new THREE.DodecahedronGeometry(0.15, 0);
+
+  const assets: HouseTetDecorAssets = {
+    scrollPairs,
+    hoanhPhiMats,
+    diamondMat,
+    phaoRedMat,
+    marigoldMat,
+    scrollPlaneGeo,
+    pillarScrollGeo,
+    distantScrollGeo,
+    scrollRodGeo,
+    tasselGeo,
+    hoanhPhiGeo,
+    diamondGeo,
+    phaoBodyGeo,
+    phaoGoldGeo,
+    khanhBodyGeo,
+    khanhBorderGeo,
+    khanhTasselGeo,
+    miniPotGeo,
+    miniBushGeo,
+    miniBloomGeo,
+  };
+  houseDecorCache.set(mats, assets);
+  return assets;
+}
+
+function buildFirecrackerString(mats: TetMaterials, decor: HouseTetDecorAssets): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(decor.phaoBodyGeo, decor.phaoRedMat);
+  const trim = new THREE.Mesh(decor.phaoGoldGeo, mats.gold);
+  g.add(body, trim);
+  return g;
+}
+
+function buildLuckyKhanh(mats: TetMaterials, decor: HouseTetDecorAssets): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(decor.khanhBodyGeo, decor.phaoRedMat);
+  body.position.y = -0.18;
+  const border = new THREE.Mesh(decor.khanhBorderGeo, mats.gold);
+  border.position.y = -0.18;
+  const tassel = new THREE.Mesh(decor.khanhTasselGeo, mats.lacquerRed);
+  tassel.position.y = -0.4;
+  g.add(border, body, tassel);
+  return g;
 }
 
 /**
