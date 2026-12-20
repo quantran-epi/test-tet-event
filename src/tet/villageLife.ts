@@ -3,6 +3,7 @@ import type { TetMaterials } from './materials';
 import { animateCyclistPedal, animatePersonWalk, createPersonFigure, lerpAngle } from './stalls';
 
 import type { VillageActivityState } from './gameplay';
+import { buildOuterCornerLife } from './outerCorners';
 
 export interface VillageLifeHandle {
   peopleGroup: THREE.Group;
@@ -812,8 +813,9 @@ export function buildVillageLife(
   const giaoThuaPropsGroup = new THREE.Group();
   const giaoThuaPeopleGroup = new THREE.Group();
   const fireworkCrowdGroup = new THREE.Group();
-  propsGroup.add(wrappingPropsGroup, giaoThuaPropsGroup);
-  peopleGroup.add(wrappingPeopleGroup, giaoThuaPeopleGroup, fireworkCrowdGroup);
+  const outerCorners = buildOuterCornerLife(mats, heightAt);
+  propsGroup.add(wrappingPropsGroup, giaoThuaPropsGroup, outerCorners.propsGroup);
+  peopleGroup.add(wrappingPeopleGroup, giaoThuaPeopleGroup, fireworkCrowdGroup, outerCorners.peopleGroup);
 
   let boilingActive = false;
   let wrappingActive = false;
@@ -970,35 +972,35 @@ export function buildVillageLife(
     giaoThuaPeopleGroup.add(worshipWrap);
   });
 
-  /* ---------- 1d. Fireworks Watching Crowds (19h Đêm 30 Tết -> 04h Sáng Mùng 1) ---------- */
+  /* ---------- 1d. Đêm 30 Conversation Huddles (Túm tụm nói chuyện đón Giao Thừa) ---------- */
   const watcherSpots: Array<{
     x: number;
     z: number;
+    cx: number;
+    cz: number;
     yAdd?: number;
     role: 'point' | 'cheer' | 'lantern';
     kid?: boolean;
   }> = [
-    // Sân Đình forecourt plaza facing North sky behind Đình Làng
-    { x: -2.2, z: -5.4, role: 'point' },
-    { x: -1.1, z: -5.1, role: 'lantern' },
-    { x: -0.1, z: -5.5, role: 'cheer' },
-    { x: 1.0, z: -5.2, role: 'point' },
-    { x: 2.1, z: -5.5, role: 'lantern' },
-    { x: 0.5, z: -4.7, role: 'cheer', kid: true },
-    // Ao Sen West/South bank viewing cluster
-    { x: 7.7, z: 1.5, role: 'point' },
-    { x: 8.5, z: 2.2, role: 'lantern' },
-    { x: 9.3, z: 2.8, role: 'cheer' },
-    { x: 8.1, z: 2.8, role: 'cheer', kid: true },
-    // Brick Avenue inside Cổng Làng viewing cluster
-    { x: -1.5, z: 13.4, role: 'lantern' },
-    { x: -0.5, z: 13.9, role: 'point' },
-    { x: 0.6, z: 13.5, role: 'cheer' },
-    { x: 1.6, z: 14.0, role: 'lantern' },
-    { x: 0.1, z: 14.4, role: 'point', kid: true },
+    // Sân Đình forecourt cozy huddle
+    { x: -1.15, z: -5.3, cx: -0.1, cz: -5.2, role: 'lantern' },
+    { x: -0.55, z: -6.15, cx: -0.1, cz: -5.2, role: 'point' },
+    { x: 0.55, z: -6.05, cx: -0.1, cz: -5.2, role: 'cheer' },
+    { x: 1.0, z: -5.15, cx: -0.1, cz: -5.2, role: 'lantern' },
+    { x: 0.35, z: -4.25, cx: -0.1, cz: -5.2, role: 'point' },
+    { x: -0.55, z: -4.35, cx: -0.1, cz: -5.2, role: 'cheer', kid: true },
+    // Ao Sen bank chatting circle
+    { x: 7.75, z: 1.85, cx: 8.5, cz: 2.25, role: 'point' },
+    { x: 8.55, z: 1.35, cx: 8.5, cz: 2.25, role: 'lantern' },
+    { x: 9.3, z: 2.25, cx: 8.5, cz: 2.25, role: 'cheer' },
+    { x: 8.35, z: 3.1, cx: 8.5, cz: 2.25, role: 'cheer', kid: true },
+    // Brick Avenue inside Cổng Làng chatting circle
+    { x: -1.0, z: 13.7, cx: 0.05, cz: 13.85, role: 'lantern' },
+    { x: -0.25, z: 12.95, cx: 0.05, cz: 13.85, role: 'point' },
+    { x: 0.85, z: 13.25, cx: 0.05, cz: 13.85, role: 'cheer' },
+    { x: 0.95, z: 14.35, cx: 0.05, cz: 13.85, role: 'lantern' },
+    { x: -0.2, z: 14.65, cx: 0.05, cz: 13.85, role: 'point', kid: true },
   ];
-  const skyTargetX = 0;
-  const skyTargetZ = -34;
   watcherSpots.forEach((ws, idx) => {
     const y = heightAt(ws.x, ws.z) + (ws.yAdd ?? 0);
     const scale = ws.kid ? 0.72 : 0.96;
@@ -1020,7 +1022,7 @@ export function buildVillageLife(
       lant.position.set(0.22, 0.56, 0.16);
       person.add(lant);
     }
-    const ry = Math.atan2(skyTargetX - ws.x, skyTargetZ - ws.z);
+    const ry = Math.atan2(ws.cx - ws.x, ws.cz - ws.z);
     person.position.set(ws.x, y, ws.z);
     person.rotation.y = ry;
     fireworkCrowdGroup.add(person);
@@ -1845,33 +1847,36 @@ export function buildVillageLife(
     if (watchingFireworksActive) {
       for (let i = 0; i < fireworkWatchers.length; i++) {
         const fw = fireworkWatchers[i];
-        const cheer = Math.sin(elapsed * 3.8 + fw.phase);
-        fw.group.position.y = fw.baseY + (fw.role === 'cheer' ? Math.max(0, cheer) * 0.045 : 0);
-        fw.group.rotation.y = fw.baseRy + Math.sin(elapsed * 0.9 + fw.phase) * 0.16;
-        fw.group.rotation.x = -0.15 - Math.abs(Math.sin(elapsed * 1.1 + fw.phase)) * 0.06;
+        const talk = Math.sin(elapsed * 2.6 + fw.phase);
+        const nod = Math.sin(elapsed * 1.6 + fw.phase * 1.3);
+        fw.group.position.y = fw.baseY + (fw.role === 'cheer' ? Math.max(0, talk) * 0.028 : 0);
+        fw.group.rotation.y = fw.baseRy + Math.sin(elapsed * 0.95 + fw.phase) * 0.24;
+        fw.group.rotation.x = Math.max(0, nod) * 0.07;
         const limbs = fw.group.userData.limbs as { armL: THREE.Group | null; armR: THREE.Group | null } | undefined;
         if (limbs) {
           if (fw.role === 'point') {
             if (limbs.armR) {
-              limbs.armR.rotation.x = -2.05 + Math.sin(elapsed * 2.4 + fw.phase) * 0.18;
-              limbs.armR.rotation.z = -0.14;
+              limbs.armR.rotation.x = -0.68 + talk * 0.28;
+              limbs.armR.rotation.z = -0.08;
             }
-            if (limbs.armL) limbs.armL.rotation.x = -0.35 + cheer * 0.1;
+            if (limbs.armL) limbs.armL.rotation.x = -0.32 - talk * 0.15;
           } else if (fw.role === 'cheer') {
-            if (limbs.armL) limbs.armL.rotation.x = -1.65 + cheer * 0.35;
-            if (limbs.armR) limbs.armR.rotation.x = -1.65 - cheer * 0.35;
+            if (limbs.armL) limbs.armL.rotation.x = -0.58 + talk * 0.24;
+            if (limbs.armR) limbs.armR.rotation.x = -0.58 - talk * 0.24;
           } else if (limbs.armR) {
-            limbs.armR.rotation.x = -0.82 + Math.sin(elapsed * 2.2 + fw.phase) * 0.12;
+            limbs.armR.rotation.x = -0.78 + Math.sin(elapsed * 2.1 + fw.phase) * 0.12;
           }
         }
         if (fw.lantern) {
-          fw.lantern.rotation.z = Math.sin(elapsed * 3.1 + fw.phase) * 0.14;
+          fw.lantern.rotation.z = Math.sin(elapsed * 2.8 + fw.phase) * 0.12;
         }
       }
     }
 
     // Free-roaming pecking chickens with start-stop state machine
     updateChickens();
+    // Multi-generational activities across far outer village corners
+    outerCorners.update(elapsed);
   }
 
   function setPeopleVisible(visible: boolean) {
@@ -1889,6 +1894,7 @@ export function buildVillageLife(
     giaoThuaPropsGroup.visible = giaoThuaActive;
     giaoThuaPeopleGroup.visible = giaoThuaActive;
     fireworkCrowdGroup.visible = watchingFireworksActive;
+    outerCorners.setSchedule(activities.dayId, activities.hour);
 
     for (let i = 0; i < hearths.length; i++) {
       const h = hearths[i];
@@ -1915,6 +1921,7 @@ export function buildVillageLife(
   function dispose() {
     hearths.forEach((h) => h.smokeGeo.dispose());
     giaoThuaAltars.forEach((ga) => ga.smokeGeo.dispose());
+    outerCorners.dispose();
   }
 
   return {

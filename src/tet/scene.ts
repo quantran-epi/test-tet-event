@@ -50,6 +50,7 @@ import {
 } from './stalls';
 import { disposeChibiCache } from './chibi';
 import { buildVillageLife } from './villageLife';
+import { buildInterHouseGreenery } from './villageGreenery';
 import { buildVillageDetails } from './villageDetails';
 import { createMarketChatBubbles } from './chatBubbles';
 
@@ -706,14 +707,14 @@ export function mountTetMarketScene(
     fence?: { ox: number; oz: number; len: number; ry: number };
     hay?: { ox: number; oz: number };
   }> = [
-    // West side facing the west lane & market
-    { x: -20.5, z: -3.2, ry: 1.42, w: 5.6, d: 3.5, wh: 2.5, variant: 'nha-hai-tang', seed: 1 },
-    { x: -20.8, z: 6.4, ry: 1.52, w: 5.2, d: 3.4, wh: 2.35, variant: 'nha-tranh', seed: 2, fence: { ox: 3.0, oz: 1.8, len: 3.6, ry: 1.52 }, hay: { ox: 2.8, oz: -1.8 } },
-    { x: -13.6, z: 12.2, ry: 2.15, w: 5.0, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 3, fence: { ox: -0.6, oz: 2.5, len: 4.0, ry: 0 } },
+    // West side facing the west lane & market (all cleared >= 0.8m off every road!)
+    { x: -20.8, z: -0.6, ry: 1.42, w: 5.6, d: 3.5, wh: 2.5, variant: 'nha-hai-tang', seed: 1 },
+    { x: -21.4, z: 6.4, ry: 1.52, w: 5.2, d: 3.4, wh: 2.35, variant: 'nha-tranh', seed: 2, fence: { ox: 3.0, oz: 1.8, len: 3.6, ry: 1.52 }, hay: { ox: 2.8, oz: -1.8 } },
+    { x: -11.4, z: 12.2, ry: 2.15, w: 5.0, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 3, fence: { ox: -0.6, oz: 2.5, len: 4.0, ry: 0 } },
     // East side facing the east lane & pond
-    { x: 20.6, z: -2.8, ry: -1.45, w: 5.4, d: 3.4, wh: 2.45, variant: 'nha-chu-l', seed: 4 },
-    { x: 21.4, z: 6.6, ry: -1.55, w: 5.2, d: 3.3, wh: 2.35, variant: 'ba-gian-tile', seed: 5, fence: { ox: 0.0, oz: 2.6, len: 4.4, ry: 0 } },
-    { x: 13.8, z: 12.4, ry: -2.18, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 6, hay: { ox: -2.8, oz: 1.8 } },
+    { x: 21.4, z: -0.4, ry: -1.45, w: 5.4, d: 3.4, wh: 2.45, variant: 'nha-chu-l', seed: 4 },
+    { x: 21.8, z: 6.6, ry: -1.55, w: 5.2, d: 3.3, wh: 2.35, variant: 'ba-gian-tile', seed: 5, fence: { ox: 0.0, oz: 2.6, len: 4.4, ry: 0 } },
+    { x: 11.4, z: 12.4, ry: -2.18, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 6, hay: { ox: -2.8, oz: 1.8 } },
     // Rear north flank framing Sân Đình behind the side walls (generous gaps!)
     { x: -17.4, z: -13.6, ry: 0.58, w: 5.2, d: 3.4, wh: 2.45, variant: 'ba-gian-tile', seed: 7 },
     { x: 17.6, z: -13.4, ry: -0.62, w: 5.4, d: 3.4, wh: 2.4, variant: 'nha-hai-tang', seed: 8 },
@@ -721,19 +722,19 @@ export function mountTetMarketScene(
     { x: -10.8, z: 24.4, ry: 2.85, w: 4.9, d: 3.2, wh: 2.3, variant: 'nha-tranh', seed: 9, hay: { ox: 3.1, oz: 0.6 } },
     { x: 10.6, z: 24.2, ry: -2.82, w: 5.1, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 10 },
     // Flanking cottages outside west/east roads
-    { x: -27.2, z: 1.8, ry: 1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-chu-l', seed: 11 },
-    { x: 27.6, z: 1.6, ry: -1.48, w: 4.8, d: 3.2, wh: 2.3, variant: 'nha-tranh', seed: 12 },
+    { x: -27.8, z: 1.8, ry: 1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-chu-l', seed: 11 },
+    { x: 28.2, z: 1.6, ry: -1.48, w: 4.8, d: 3.2, wh: 2.3, variant: 'nha-tranh', seed: 12 },
     // Expanded South-West, South-East, Far-West, and Far-East homes (full 360° village!)
     { x: -28.0, z: 22.8, ry: 3.05, w: 5.2, d: 3.3, wh: 2.35, variant: 'ba-gian-tile', seed: 13, hay: { ox: -3.2, oz: 0.5 } },
     { x: 28.0, z: 22.8, ry: -3.05, w: 5.2, d: 3.3, wh: 2.4, variant: 'nha-hai-tang', seed: 14 },
-    { x: -9.5, z: 42.5, ry: 3.1, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-chu-l', seed: 15 },
-    { x: 9.8, z: 42.5, ry: -3.1, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-tranh', seed: 16, hay: { ox: 3.2, oz: -0.4 } },
-    { x: -42.5, z: -0.5, ry: 1.65, w: 5.2, d: 3.4, wh: 2.4, variant: 'nha-gach-tran', seed: 17 },
-    { x: 42.5, z: -0.2, ry: -1.65, w: 5.2, d: 3.4, wh: 2.4, variant: 'ba-gian-tile', seed: 18 },
-    { x: -42.5, z: 12.2, ry: 1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 19 },
-    { x: 42.5, z: 12.5, ry: -1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-tranh', seed: 20 },
-    { x: -25.8, z: 42.0, ry: 3.0, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-gach-tran', seed: 21 },
-    { x: 26.2, z: 42.0, ry: -3.0, w: 5.2, d: 3.3, wh: 2.4, variant: 'nha-trinh-tuong', seed: 22 },
+    { x: -9.5, z: 43.0, ry: 3.1, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-chu-l', seed: 15 },
+    { x: 9.8, z: 43.0, ry: -3.1, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-tranh', seed: 16, hay: { ox: 3.2, oz: -0.4 } },
+    { x: -42.8, z: 2.4, ry: 1.55, w: 5.2, d: 3.4, wh: 2.4, variant: 'nha-gach-tran', seed: 17 },
+    { x: 42.8, z: 2.6, ry: -1.55, w: 5.2, d: 3.4, wh: 2.4, variant: 'ba-gian-tile', seed: 18 },
+    { x: -42.8, z: 12.0, ry: 1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 19 },
+    { x: 42.8, z: 12.2, ry: -1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-tranh', seed: 20 },
+    { x: -25.8, z: 43.2, ry: 3.0, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-gach-tran', seed: 21 },
+    { x: 26.2, z: 43.2, ry: -3.0, w: 5.2, d: 3.3, wh: 2.4, variant: 'nha-trinh-tuong', seed: 22 },
   ];
 
   const nearPlaced: Array<{ x: number; z: number }> = [];
@@ -814,9 +815,9 @@ export function mountTetMarketScene(
 
   // 5b. Household Đường Lâm laterite gate arches (cổng ngõ đá ong) along village lanes
   [
-    { x: -17.3, z: -2.9, ry: 1.42 },
-    { x: 17.5, z: -2.6, ry: -1.45 },
-    { x: -18.0, z: 6.4, ry: 1.52 },
+    { x: -17.6, z: -0.5, ry: 1.42 },
+    { x: 18.2, z: -0.3, ry: -1.45 },
+    { x: -18.5, z: 6.4, ry: 1.52 },
   ].forEach((ga) => {
     const arch = buildLateriteGateArch(mats);
     arch.position.set(ga.x, getVillageHeight(ga.x, ga.z), ga.z);
@@ -965,8 +966,8 @@ export function mountTetMarketScene(
         hz = hCluster.cz + Math.sin(ang) * hCluster.spreadZ * rad;
         // Keep completely clear of central market, Sân Đình, Cây Đa & Giếng Nước
         if (Math.hypot(hx * 0.9, hz + 2) < 22.5) continue;
-        // Keep clear of winding village roads
-        if (isNearRoad(hx, hz, 3.6)) continue;
+        // Keep completely clear of winding village roads (wide margin for roof overhangs!)
+        if (isNearRoad(hx, hz, 4.5)) continue;
         // Enforce generous lot separation (no glued-together roofs!)
         const tooClose = placedHouses.some((p) => Math.hypot(p.x - hx, p.z - hz) < 7.6);
         if (!tooClose) {
@@ -1074,6 +1075,17 @@ export function mountTetMarketScene(
     grove.position.set(x, getVillageHeight(x, z), z);
     scene.add(grove);
   });
+
+  // 7b. Lush inter-house trees, banana clumps, flowering shrubs, palms & jars across near & far homes
+  const interHouseGreenery = buildInterHouseGreenery(mats, {
+    placedHouses,
+    isNearRoad,
+    heightAt: getVillageHeight,
+    buildArecaPalm,
+    buildBambooGrove,
+    buildBlossomTree,
+  });
+  scene.add(interHouseGreenery);
 
   // 8. Decorative Kumquat Pots (Chậu Quất Cảnh) framing Đình Làng stairs & market entry
   const quatSpots: Array<[number, number, number, number]> = [

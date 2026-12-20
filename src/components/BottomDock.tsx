@@ -82,14 +82,14 @@ export function BottomDock({
 
       {/* Main Dock Panel (solid/translucent rgba, zero backdrop-filter over WebGL) */}
       <div
-        className={`pointer-events-auto w-full rounded-xl border border-[#e6b85c]/24 px-3 py-2.5 shadow-2xl transition-all duration-200 ${
+        className={`pointer-events-auto w-full rounded-xl border border-[#e6b85c]/24 px-3 py-2 shadow-2xl transition-all duration-200 ${
           collapsed ? 'pointer-events-none translate-y-28 opacity-0 h-0 overflow-hidden py-0 border-0' : 'translate-y-0 opacity-100'
         }`}
         style={{ backgroundColor: 'rgba(18, 13, 27, 0.92)' }}
       >
-        <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div className="flex flex-col gap-1.5 2xl:flex-row 2xl:items-center 2xl:justify-between">
           {/* Camera Presets */}
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5 md:pb-0" role="tablist" aria-label="Góc nhìn camera">
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto pb-0.5 2xl:justify-start 2xl:pb-0" role="tablist" aria-label="Góc nhìn camera">
             {CAMERA_PRESETS.map((p) => {
               const active = activePreset === p.id;
               return (
@@ -99,7 +99,7 @@ export function BottomDock({
                   role="tab"
                   aria-selected={active}
                   onClick={() => onSelectPreset(p.id)}
-                  className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-[#e6b85c] text-[#1a1206]'
                       : 'text-[#cfc4b2] hover:bg-white/8 hover:text-[#faf4e8]'
@@ -111,10 +111,10 @@ export function BottomDock({
             })}
           </div>
 
-          <div className="hidden h-5 w-px shrink-0 bg-white/12 md:block" aria-hidden="true" />
+          <div className="h-px w-full bg-white/10 2xl:h-5 2xl:w-px 2xl:shrink-0 2xl:bg-white/12" aria-hidden="true" />
 
           {/* Mood, Toggles & Developer Handoff */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 md:flex-nowrap md:justify-end">
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 2xl:flex-nowrap 2xl:justify-end">
             <div className="flex items-center rounded-md border border-white/10 bg-[#0d0914] p-0.5" role="group" aria-label="Ánh sáng">
               {MOOD_LIST.map((m) => {
                 const active = mood === m;
@@ -146,7 +146,7 @@ export function BottomDock({
                     ? 'Bật/tắt pháo hoa Đêm 30'
                     : 'Pháo hoa chỉ bắn từ 19:00 Đêm 30 Tết đến 04:00 sáng Mùng 1'
                 }
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   !fireworksAllowed
                     ? 'cursor-not-allowed border-white/8 text-[#6f665a] opacity-70'
                     : fireworks
@@ -155,7 +155,7 @@ export function BottomDock({
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{fireworksAllowed ? 'Pháo hoa' : 'Pháo hoa (Đêm 30)'}</span>
+                <span className="hidden sm:inline">{fireworksAllowed ? 'Pháo hoa' : 'Pháo hoa · Đ30'}</span>
               </button>
 
               <button
