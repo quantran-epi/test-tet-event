@@ -4,7 +4,7 @@
  * and unit-tested deterministically via `node:test`.
  */
 
-import { TET_LIXI_COUNT, TET_LIXI_OFFERS, tetLixiRoll } from './layout';
+import { TET_LIXI_COUNT, TET_LIXI_OFFERS, tetLixiRoll, type LightingMood } from './layout';
 
 export interface TetQuizQuestion {
   prompt: string;
@@ -39,6 +39,35 @@ export interface AoSenLanternRecord {
   createdAt: number;
 }
 
+export type TetDayId =
+  | '27-tet'
+  | '28-tet'
+  | '29-tet'
+  | '30-tet'
+  | 'mung-1'
+  | 'mung-2'
+  | 'mung-3'
+  | 'mung-4';
+
+export interface TetCalendarDay {
+  dayIndex: number; // 0..7
+  id: TetDayId;
+  shortLabel: string;
+  title: string;
+  subtitle: string;
+  taskSummary: string;
+  suggestedMood: LightingMood;
+  rewardXp: number;
+  rewardTurns: number;
+  rewardVnd: number;
+  focusAction:
+    | { kind: 'stall'; stallIndex: number }
+    | { kind: 'dinh-lang' }
+    | { kind: 'ao-sen' }
+    | { kind: 'lixi' }
+    | { kind: 'lesson' };
+}
+
 export interface TetGameplayState {
   xp: number;
   cashVnd: number;
@@ -50,6 +79,12 @@ export interface TetGameplayState {
   fortuneSlip: TetFortuneSlip | null;
   lanterns: AoSenLanternRecord[];
   grandChestClaimed: boolean;
+  /** 0..7 representing 27 Tết .. Mùng 4. Allows catch-up across all unlocked days <= currentDayIndex */
+  currentDayIndex: number;
+  /** Simulated local hour of day (0..23) controlling fireworks window & time-of-day NPC activities */
+  simulatedHour: number;
+  /** Claimed daily milestone rewards (catch-up supported: any past/current unlocked day can be claimed once ready) */
+  claimedDayIds: TetDayId[];
 }
 
 export const INITIAL_LIXI_TURNS = 3;
@@ -58,6 +93,113 @@ export const LESSON_REWARD_TURNS = 2;
 export const LANTERN_COST_XP = 15;
 export const GRAND_CHEST_REWARD_XP = 120;
 export const GRAND_CHEST_BONUS_VND = 50000;
+
+export const TET_CALENDAR_DAYS: TetCalendarDay[] = [
+  {
+    dayIndex: 0,
+    id: '27-tet',
+    shortLabel: '27 Tết',
+    title: '27 Tết · Dạo Chợ Chọn Đào',
+    subtitle: 'Mở màn tuần lễ Tết, đi chợ sớm ngắm hoa và khởi động nhịp học.',
+    taskSummary: 'Sắm Cành Đào Nhật Tân (Cô Hạnh) & học tối thiểu 1 bài.',
+    suggestedMood: 'morning',
+    rewardXp: 40,
+    rewardTurns: 2,
+    rewardVnd: 0,
+    focusAction: { kind: 'stall', stallIndex: 8 },
+  },
+  {
+    dayIndex: 1,
+    id: '28-tet',
+    shortLabel: '28 Tết',
+    title: '28 Tết · Nồi Bánh Chưng Bếp Lửa',
+    subtitle: 'Chuẩn bị mâm cỗ truyền thống bên bếp lửa hồng góc chợ.',
+    taskSummary: 'Sắm Bánh Chưng (Bà Tư) và Giò Lụa (Chú Bảy).',
+    suggestedMood: 'dusk',
+    rewardXp: 50,
+    rewardTurns: 2,
+    rewardVnd: 0,
+    focusAction: { kind: 'stall', stallIndex: 0 },
+  },
+  {
+    dayIndex: 2,
+    id: '29-tet',
+    shortLabel: '29 Tết',
+    title: '29 Tết · Câu Đối & Khay Mứt Xuân',
+    subtitle: 'Trang hoàng nhà cửa đón Tết, chuẩn bị mứt gừng và chữ đẹp.',
+    taskSummary: 'Sắm Câu Đối Đỏ (Cụ Đồ) và Hộp Mứt Tết (Anh Tám).',
+    suggestedMood: 'dusk',
+    rewardXp: 55,
+    rewardTurns: 2,
+    rewardVnd: 0,
+    focusAction: { kind: 'stall', stallIndex: 2 },
+  },
+  {
+    dayIndex: 3,
+    id: '30-tet',
+    shortLabel: '30 Tết',
+    title: 'Đêm 30 · Nhận Rương Lộc Giao Thừa',
+    subtitle: 'Đêm Giao Thừa không cần làm bài — vào thẳng Đình Làng nhận rương thưởng Tết!',
+    taskSummary: 'Mở Rương Lộc Giao Thừa tại Đình Làng (không cần làm bài hay đủ 5 món).',
+    suggestedMood: 'night',
+    rewardXp: 80,
+    rewardTurns: 3,
+    rewardVnd: 20000,
+    focusAction: { kind: 'dinh-lang' },
+  },
+  {
+    dayIndex: 4,
+    id: 'mung-1',
+    shortLabel: 'Mùng 1',
+    title: 'Mùng 1 · Du Xuân Hái Lộc Lì Xì',
+    subtitle: 'Đầu năm đi chơi nhẹ nhàng, không bắt buộc làm bài — dùng lượt sẵn để hái lì xì!',
+    taskSummary: 'Mở tối thiểu 2 bao lì xì bất kỳ quanh chợ (không cần làm bài).',
+    suggestedMood: 'morning',
+    rewardXp: 50,
+    rewardTurns: 2,
+    rewardVnd: 20000,
+    focusAction: { kind: 'lixi' },
+  },
+  {
+    dayIndex: 5,
+    id: 'mung-2',
+    shortLabel: 'Mùng 2',
+    title: 'Mùng 2 · Khai Bút Xin Chữ Đình Làng',
+    subtitle: 'Mùng 2 khai bút đầu xuân, xin chữ Thư Pháp (福/祿/智/安) kích hoạt bùa x2 XP.',
+    taskSummary: 'Xin Chữ Đầu Xuân tại Đình Làng để bật bùa x2 XP.',
+    suggestedMood: 'morning',
+    rewardXp: 60,
+    rewardTurns: 2,
+    rewardVnd: 0,
+    focusAction: { kind: 'dinh-lang' },
+  },
+  {
+    dayIndex: 6,
+    id: 'mung-3',
+    shortLabel: 'Mùng 3',
+    title: 'Mùng 3 · Thả Đèn Hoa Đăng Ao Sen',
+    subtitle: 'Mùng 3 Tết Thầy, gửi lời chúc học tập tốt lên mặt hồ Ao Sen.',
+    taskSummary: 'Thả tối thiểu 1 Đèn Hoa Đăng tại Ao Sen.',
+    suggestedMood: 'dusk',
+    rewardXp: 60,
+    rewardTurns: 2,
+    rewardVnd: 0,
+    focusAction: { kind: 'ao-sen' },
+  },
+  {
+    dayIndex: 7,
+    id: 'mung-4',
+    shortLabel: 'Mùng 4',
+    title: 'Mùng 4 · Hóa Vàng Tổng Kết Xuân',
+    subtitle: 'Cơ chế Grace: chỉ cần đạt ≥ 5/8 mốc ngày & 2 bài học là nhận Đại Lộc!',
+    taskSummary: 'Hoàn thành ≥ 2 bài học & nhận ≥ 5 mốc ngày Tết trước đó.',
+    suggestedMood: 'dusk',
+    rewardXp: 150,
+    rewardTurns: 3,
+    rewardVnd: 50000,
+    focusAction: { kind: 'lesson' },
+  },
+];
 
 export const TET_STALL_QUESTS: TetStallQuest[] = [
   {
@@ -191,6 +333,9 @@ export function createInitialGameplayState(): TetGameplayState {
     fortuneSlip: null,
     lanterns: [],
     grandChestClaimed: false,
+    currentDayIndex: 0,
+    simulatedHour: 16,
+    claimedDayIds: [],
   };
 }
 
@@ -448,7 +593,8 @@ export function applyClaimGrandChest(state: TetGameplayState): {
   if (state.grandChestClaimed) {
     return { ok: false, reason: 'already-claimed', next: state, gainedXp: 0, gainedVnd: 0 };
   }
-  if (state.completedQuestStalls.length < TET_STALL_QUESTS.length) {
+  const unlockedByNewYearsEve = state.currentDayIndex >= 3;
+  if (state.completedQuestStalls.length < TET_STALL_QUESTS.length && !unlockedByNewYearsEve) {
     return { ok: false, reason: 'incomplete-quests', next: state, gainedXp: 0, gainedVnd: 0 };
   }
   const gainedXp = GRAND_CHEST_REWARD_XP * state.xpBoostMultiplier;
@@ -476,8 +622,16 @@ export interface GuidedTarget {
 }
 
 export function getNextGuidedTarget(state: TetGameplayState): GuidedTarget {
+  if (!state.grandChestClaimed && state.currentDayIndex >= 3) {
+    return {
+      kind: 'dinh-chest',
+      label: 'Đình Làng · Rương Giao Thừa',
+      hint: 'Đêm 30 không cần làm bài — tới Đình Làng mở Rương Lộc Tết ngay!',
+    };
+  }
+
   const nextQuest = TET_STALL_QUESTS.find((q) => !state.completedQuestStalls.includes(q.stallIndex));
-  if (nextQuest) {
+  if (nextQuest && state.currentDayIndex < 4) {
     return {
       kind: 'stall',
       label: `Sắm ${nextQuest.itemName}`,
@@ -486,7 +640,7 @@ export function getNextGuidedTarget(state: TetGameplayState): GuidedTarget {
     };
   }
 
-  if (!state.grandChestClaimed) {
+  if (!state.grandChestClaimed && !nextQuest) {
     return {
       kind: 'dinh-chest',
       label: 'Đình Làng · Rương Giao Thừa',
@@ -519,4 +673,202 @@ export function getNextGuidedTarget(state: TetGameplayState): GuidedTarget {
         : 'Bạn đã khám phá trọn vẹn Chợ Tết! Hãy thả đèn Hoa Đăng tại Ao Sen.',
   };
 }
+
+export function isCalendarDayCompleted(state: TetGameplayState, dayId: TetDayId): boolean {
+  switch (dayId) {
+    case '27-tet':
+      return state.completedQuestStalls.includes(8) && state.lessonsCompleted >= 1;
+    case '28-tet':
+      return state.completedQuestStalls.includes(0) && state.completedQuestStalls.includes(1);
+    case '29-tet':
+      return state.completedQuestStalls.includes(2) && state.completedQuestStalls.includes(3);
+    case '30-tet':
+      return state.grandChestClaimed;
+    case 'mung-1':
+      return state.openedLixiIndices.length >= 2;
+    case 'mung-2':
+      return state.fortuneSlip !== null;
+    case 'mung-3':
+      return state.lanterns.length >= 1;
+    case 'mung-4': {
+      const priorClaimed = state.claimedDayIds.filter((id) => id !== 'mung-4').length;
+      return state.lessonsCompleted >= 2 && priorClaimed >= 5;
+    }
+    default:
+      return false;
+  }
+}
+
+export interface CalendarDayStatus {
+  day: TetCalendarDay;
+  unlocked: boolean;
+  completed: boolean;
+  claimed: boolean;
+  isCatchUp: boolean;
+}
+
+export function getCalendarDayStatus(
+  state: TetGameplayState,
+  dayIndex: number,
+  unlockAllPreview = false
+): CalendarDayStatus | null {
+  const day = TET_CALENDAR_DAYS[dayIndex];
+  if (!day) return null;
+  const unlocked = unlockAllPreview || day.dayIndex <= state.currentDayIndex;
+  const completed = isCalendarDayCompleted(state, day.id);
+  const claimed = state.claimedDayIds.includes(day.id);
+  const isCatchUp = unlocked && !claimed && day.dayIndex < state.currentDayIndex;
+  return { day, unlocked, completed, claimed, isCatchUp };
+}
+
+export function getDefaultHourForDay(dayId: TetDayId): number {
+  switch (dayId) {
+    case '27-tet':
+      return 16;
+    case '28-tet':
+      return 16;
+    case '29-tet':
+      return 17;
+    case '30-tet':
+      return 21;
+    case 'mung-1':
+      return 9;
+    case 'mung-2':
+      return 9;
+    case 'mung-3':
+      return 18;
+    case 'mung-4':
+      return 17;
+  }
+}
+
+export function normalizeSimulatedHour(hour: number): number {
+  if (!Number.isFinite(hour)) return 16;
+  const h = Math.floor(hour) % 24;
+  return h < 0 ? h + 24 : h;
+}
+
+/**
+ * Fireworks ONLY appear from 19:00 on Đêm 30 Tết through 03:59 on Mùng 1 Tết (until 04:00 AM).
+ */
+export function isFireworksActiveWindow(dayId: TetDayId, hour: number): boolean {
+  const h = normalizeSimulatedHour(hour);
+  if (dayId === '30-tet') {
+    return h >= 19 && h <= 23;
+  }
+  if (dayId === 'mung-1') {
+    return h >= 0 && h < 4;
+  }
+  return false;
+}
+
+export function getSuggestedMoodForDayAndHour(dayId: TetDayId, hour: number): LightingMood {
+  const h = normalizeSimulatedHour(hour);
+  if (h >= 19 || h < 5) return 'night';
+  if (h >= 16 && h < 19) return 'dusk';
+  if (dayId === '30-tet' && h >= 18) return 'night';
+  return 'morning';
+}
+
+export interface VillageActivityState {
+  dayId: TetDayId;
+  hour: number;
+  wrappingBanhChung: boolean;
+  boilingBanhChung: boolean;
+  giaoThuaOffering: boolean;
+  watchingFireworks: boolean;
+  fireworksAllowed: boolean;
+  activityLabels: string[];
+}
+
+export function getActiveVillageActivities(dayId: TetDayId, hour: number): VillageActivityState {
+  const h = normalizeSimulatedHour(hour);
+  const wrappingBanhChung = dayId === '28-tet' || dayId === '29-tet';
+  const boilingBanhChung = dayId === '28-tet' || dayId === '29-tet' || (dayId === '30-tet' && h < 18);
+  const giaoThuaOffering = (dayId === '30-tet' && h >= 17) || (dayId === 'mung-1' && h < 5);
+  const fireworksAllowed = isFireworksActiveWindow(dayId, h);
+  const watchingFireworks = fireworksAllowed;
+
+  const activityLabels: string[] = [];
+  if (wrappingBanhChung) activityLabels.push('Gói bánh chưng sân nhà');
+  if (boilingBanhChung) activityLabels.push('Nổi lửa luộc bánh chưng');
+  if (giaoThuaOffering) activityLabels.push('Thắp hương cúng Giao Thừa');
+  if (watchingFireworks) activityLabels.push('Tụ tập xem pháo hoa');
+  if (activityLabels.length === 0) {
+    activityLabels.push(dayId === '27-tet' ? 'Dọn sân, sắm hoa đón Tết' : 'Du xuân, thăm hỏi đầu năm');
+  }
+
+  return {
+    dayId,
+    hour: h,
+    wrappingBanhChung,
+    boilingBanhChung,
+    giaoThuaOffering,
+    watchingFireworks,
+    fireworksAllowed,
+    activityLabels,
+  };
+}
+
+export function applySelectSimulatedDay(state: TetGameplayState, dayIndex: number): TetGameplayState {
+  const clamped = Math.max(0, Math.min(TET_CALENDAR_DAYS.length - 1, Math.floor(dayIndex)));
+  const day = TET_CALENDAR_DAYS[clamped] ?? TET_CALENDAR_DAYS[0];
+  return {
+    ...state,
+    currentDayIndex: clamped,
+    simulatedHour: getDefaultHourForDay(day.id),
+  };
+}
+
+export function applySelectSimulatedHour(state: TetGameplayState, hour: number): TetGameplayState {
+  return {
+    ...state,
+    simulatedHour: normalizeSimulatedHour(hour),
+  };
+}
+
+export function applyClaimCalendarDay(
+  state: TetGameplayState,
+  dayId: TetDayId,
+  unlockAllPreview = false
+): {
+  ok: boolean;
+  reason?: 'not-found' | 'locked' | 'incomplete' | 'already-claimed';
+  next: TetGameplayState;
+  gainedXp: number;
+  gainedTurns: number;
+  gainedVnd: number;
+} {
+  const day = TET_CALENDAR_DAYS.find((d) => d.id === dayId);
+  if (!day) {
+    return { ok: false, reason: 'not-found', next: state, gainedXp: 0, gainedTurns: 0, gainedVnd: 0 };
+  }
+  if (!unlockAllPreview && day.dayIndex > state.currentDayIndex) {
+    return { ok: false, reason: 'locked', next: state, gainedXp: 0, gainedTurns: 0, gainedVnd: 0 };
+  }
+  if (state.claimedDayIds.includes(dayId)) {
+    return { ok: false, reason: 'already-claimed', next: state, gainedXp: 0, gainedTurns: 0, gainedVnd: 0 };
+  }
+  if (!isCalendarDayCompleted(state, dayId)) {
+    return { ok: false, reason: 'incomplete', next: state, gainedXp: 0, gainedTurns: 0, gainedVnd: 0 };
+  }
+
+  const gainedXp = day.rewardXp * state.xpBoostMultiplier;
+  const gainedTurns = day.rewardTurns;
+  const gainedVnd = day.rewardVnd;
+  return {
+    ok: true,
+    next: {
+      ...state,
+      xp: state.xp + gainedXp,
+      cashVnd: state.cashVnd + gainedVnd,
+      lixiTurns: state.lixiTurns + gainedTurns,
+      claimedDayIds: [...state.claimedDayIds, dayId],
+    },
+    gainedXp,
+    gainedTurns,
+    gainedVnd,
+  };
+}
+
 

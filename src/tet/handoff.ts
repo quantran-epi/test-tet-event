@@ -45,9 +45,9 @@ export const UPGRADE_COMPARISON: UpgradeItem[] = [
     after: 'Tất cả người bán, 20 khách dạo chợ và 22 khách chibi tụ tập mua sắm ngẫu nhiên thành từng tốp trước các sạp hàng (tự động đi qua lại giữa các gian) với đường nét bo tròn mượt mà; bầu trời đêm hơn 2.000 ngôi sao lấp lánh, trăng tròn sáng tỏ và pháo hoa.',
   },
   {
-    area: 'Gameplay Learn → Earn → Play',
-    before: 'Chỉ bấm 12 bao lì xì rời rạc không giới hạn lượt, chưa gắn kết với tiến độ học bài và các công trình 3D.',
-    after: 'Bổ sung vòng lặp hoàn chỉnh: Học bài lấy lượt Hái Lộc, Sắm Tết 5 gian hàng qua câu đố văn hóa, Xin Chữ x2 XP & Rương Giao Thừa tại Đình Làng, và đổi XP thả Hoa Đăng 3D trên Ao Sen.',
+    area: 'Gameplay Learn → Earn → Play & Chuỗi 8 ngày',
+    before: 'Chỉ bấm 12 bao lì xì rời rạc không giới hạn lượt, dễ bỏ lỡ nếu không vào đúng Đêm 30.',
+    after: 'Hoàn chỉnh vòng lặp Học bài -> Lì xì -> Sắm Tết 5 sạp -> Xin Chữ Đình Làng -> Hoa Đăng Ao Sen, trải dài 8 ngày từ 27 Tết đến Mùng 4 với cơ chế Làm Bù (Catch-up) & Mùng 4 Grace 5/8 mốc.',
   },
 ];
 
@@ -91,7 +91,7 @@ export const GAMEPLAY_MECHANICS_SPEC: GameplaySpecSection[] = [
     mechanics: [
       'Xin Chữ / Gieo Quẻ (1 lần/sự kiện): Rút ngẫu nhiên/deterministic 1 trong 4 chữ Thư Pháp 福 (Phúc) · 祿 (Lộc) · 智 (Trí) · 安 (An).',
       'Rút chữ xong lập tức bật bùa xpBoostMultiplier = 2 cho toàn bộ XP kiếm từ bài học, câu đố sạp hàng và lì xì, đồng thời bắn pháo hoa ăn mừng phía sau Đình.',
-      'Rương Lộc Giao Thừa: Chỉ mở được khi completedQuestStalls.length === 5, kích hoạt pháo hoa ăn mừng lớn.',
+      'Rương Lộc Giao Thừa: Mở ngay không cần làm bài kể từ Đêm 30 Tết (currentDayIndex >= 3), hoặc mở sớm trước Tết nếu hoàn thành đủ 5/5 món Sắm Tết.',
     ],
     rewardsAndSink: 'Xin chữ: +35..50 XP + Buff x2 XP toàn sự kiện. Rương Giao Thừa: +120 XP (x2 = +240 XP) + 50.000đ + 3 lượt lì xì.',
     codeHook: 'applyDrawDinhFortune(state) · applyClaimGrandChest(state) · scene.triggerCelebrationFireworks()',
@@ -120,6 +120,19 @@ export const GAMEPLAY_MECHANICS_SPEC: GameplaySpecSection[] = [
     rewardsAndSink: 'Giúp học sinh mới không bị lạc giữa bản đồ 33 sạp hàng & 22 ngôi nhà làng, biến chợ Tết thành thế giới khám phá thực thụ.',
     codeHook: 'getNextGuidedTarget(state) · scene.setGuidedTarget() · scene.setCameraMode("walk" | "orbit") · scene.flyToLixi()',
   },
+  {
+    id: 'calendar-8-days',
+    title: '6. Chuỗi sự kiện 8 ngày (27 Tết → Mùng 4) & Cơ chế Làm bù (Catch-up Grace)',
+    trigger: 'Nút Lịch Tết trên HUD (27 Tết..Mùng 4) hoặc chuyển ngày giả lập trong Drawer Nhiệm vụ.',
+    mechanics: [
+      'Lịch trình trải dài 8 ngày hợp nhịp Tết: 27 Tết (Chọn Đào + 1 bài) · 28 Tết (Bánh Chưng & Giò Lụa) · 29 Tết (Câu Đối & Mứt) · Đêm 30 (Vào nhận thẳng Rương Lộc Giao Thừa, không cần làm bài) · Mùng 1 (Hái tối thiểu 2 bao lì xì bằng lượt sẵn có, không bắt buộc làm bài) · Mùng 2 (Khai bút Xin Chữ Đình Làng bật bùa x2 XP) · Mùng 3 (Thả ≥ 1 Hoa Đăng) · Mùng 4 (Tổng kết Hóa Vàng).',
+      'Làm bù không mất quà (Retro-claim): Người chơi bận Đêm 30 hay Mùng 1 khi đăng nhập bù vẫn thấy các ngày trước gắn nhãn "Làm bù được" và nhận đủ XP, lượt lì xì, tiền thưởng ngay khi hoàn thành.',
+      'Ngưỡng Grace Mùng 4: Chỉ cần đạt ≥ 5/8 mốc ngày trước đó và hoàn thành ≥ 2 bài học là mở khóa được Đại Lộc Mùng 4 (+150 XP x buff, +3 lượt, +50.000đ).',
+      'Đồng bộ ánh sáng 3D theo ngày: 27 Tết / Mùng 1 / Mùng 2 tự chuyển sáng xuân (morning); 28–29 Tết / Mùng 3–4 chuyển hoàng hôn (dusk); Đêm 30 chuyển đêm pháo hoa (night).',
+    ],
+    rewardsAndSink: 'Đêm 30 và Mùng 1 hoàn toàn nhẹ nhàng không ép học bài; tổng thưởng chuỗi 8 ngày lên tới +545 XP (hoặc +1.090 XP nếu bật x2 Đình Làng), +18 lượt lì xì và +90.000đ.',
+    codeHook: 'TET_CALENDAR_DAYS · getCalendarDayStatus() · applySelectSimulatedDay() · applyClaimCalendarDay()',
+  },
 ];
 
 export const BACKEND_INTEGRATION_GUIDE = [
@@ -127,6 +140,7 @@ export const BACKEND_INTEGRATION_GUIDE = [
   '2. Anti-cheat Lì xì & Bài học: Khi học sinh nộp xong bài học ở module chính, backend tăng atomically field lixiTurns (+2) & xp (+25 * xpBoostMultiplier). Endpoint mở lì xì kiểm tra lixiTurns > 0 và !openedLixiIndices.includes(index) trong transaction.',
   '3. Chấm điểm Quiz Sắm Tết: Server lưu đáp án correctIndex của 5 câu hỏi (hoặc mở rộng thành ngân hàng câu hỏi theo môn học hiện có của learn-and-earn), chỉ cộng thưởng 1 lần duy nhất cho mỗi stallIndex.',
   '4. Cộng đồng Hoa Đăng Ao Sen: Thêm collection/bảng tet_lanterns (userId, displayName, wish, createdAt). Client gọi scene.syncPondLanterns(Math.min(24, communityLanterns.length)) để hiển thị đèn cả lớp cùng thả.',
+  '5. Tính ngày 27 Tết – Mùng 4 theo múi giờ Việt Nam (Asia/Ho_Chi_Minh): Server tính currentDayIndex = clamp(daysSince(tet27StartDateVN), 0, 7) thay vì tin tưởng client. Khi nhận thưởng mốc ngày (applyClaimCalendarDay), cho phép nhận tất cả mốc có dayIndex <= currentDayIndex và chưa nằm trong claimedDayIds.',
 ];
 
 export function buildMarkdownHandoffSpec(): string {
@@ -160,6 +174,8 @@ interface TetGameplayState {
   fortuneSlip: TetFortuneSlip | null;  // Quẻ chữ Thư Pháp đã rút (福/祿/智/安)
   lanterns: AoSenLanternRecord[];      // Danh sách đèn Hoa Đăng đã thả trên Ao Sen
   grandChestClaimed: boolean;          // Đã nhận Rương Giao Thừa (yêu cầu 5/5 sạp) hay chưa
+  currentDayIndex: number;             // 0..7 tương ứng 27 Tết .. Mùng 4 (server tính theo giờ VN)
+  claimedDayIds: TetDayId[];           // Các mốc ngày đã nhận thưởng (hỗ trợ làm bù quá hạn)
 }
 \`\`\`
 
@@ -170,9 +186,9 @@ ${BACKEND_INTEGRATION_GUIDE.map((line) => `- ${line}`).join('\n')}
 ${UPGRADE_COMPARISON.map((u) => `### ${u.area}\n- **Bản cũ:** ${u.before}\n- **Bản mới:** ${u.after}\n`).join('\n')}
 
 ## 6. Cấu trúc file mã nguồn tham chiếu
-- \`src/tet/gameplay.ts\` → Toàn bộ state schema, hằng số cân bằng thưởng, dữ liệu 5 câu đố Sắm Tết, 4 quẻ Đình Làng, hàm pure reducer (\`applyLessonCompletion\`, \`applyOpenLixi\`, \`applyAnswerStallQuiz\`, \`applyDrawDinhFortune\`, \`applyReleaseLantern\`, \`applyClaimGrandChest\`).
-- \`src/tet/gameplay.test.ts\` → Unit tests (\`node:test\`) kiểm thử toàn bộ vòng lặp gameplay.
-- \`src/components/TetGameplayPanels.tsx\` → HUD góc phải, Drawer Nhiệm vụ, Modal Quiz Sắm Tết, Modal Xin Chữ & Rương Giao Thừa, Modal Thả Hoa Đăng.
+- \`src/tet/gameplay.ts\` → Toàn bộ state schema, hằng số cân bằng thưởng, 5 câu đố Sắm Tết, 4 quẻ Đình Làng, lịch sự kiện 8 ngày 27 Tết–Mùng 4 (\`applyLessonCompletion\`, \`applyOpenLixi\`, \`applyAnswerStallQuiz\`, \`applyDrawDinhFortune\`, \`applyReleaseLantern\`, \`applyClaimGrandChest\`, \`applyClaimCalendarDay\`).
+- \`src/tet/gameplay.test.ts\` → Unit tests (\`node:test\`) kiểm thử toàn bộ vòng lặp gameplay & làm bù 8 ngày.
+- \`src/components/TetGameplayPanels.tsx\` → HUD góc phải, Drawer Lịch 8 ngày & Nhiệm vụ, Mini Quest Card góc trái, D-Pad Dạo bộ, Modal Quiz, Modal Xin Chữ & Rương Giao Thừa, Modal Thả Hoa Đăng.
 - \`src/tet/layout.ts\` → Hợp đồng \`STALLS\`, \`TET_NPCS\`, \`TET_LIXI_COUNT = 12\`, \`CAMERA_PRESETS\`.
 - \`src/tet/scene.ts\` → Raycasting mở rộng (\`lixi\`, \`stall\`, \`dinh-lang\`, \`ao-sen\`), beacon nhiệm vụ 5 sạp, Hoa Đăng động trên Ao Sen, pháo hoa ăn mừng.
 `;

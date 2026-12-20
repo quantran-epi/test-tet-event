@@ -14,6 +14,7 @@ interface BottomDockProps {
   mood: LightingMood;
   onSelectMood: (m: LightingMood) => void;
   fireworks: boolean;
+  fireworksAllowed: boolean;
   onToggleFireworks: () => void;
   crowdVisible: boolean;
   onToggleCrowd: () => void;
@@ -42,6 +43,7 @@ export function BottomDock({
   mood,
   onSelectMood,
   fireworks,
+  fireworksAllowed,
   onToggleFireworks,
   crowdVisible,
   onToggleCrowd,
@@ -130,18 +132,26 @@ export function BottomDock({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
+                disabled={!fireworksAllowed}
                 onClick={onToggleFireworks}
-                aria-pressed={fireworks}
+                aria-pressed={fireworksAllowed && fireworks}
                 aria-label="Bật hoặc tắt pháo hoa"
-                title="Pháo hoa"
+                data-testid="dock-btn-fireworks"
+                title={
+                  fireworksAllowed
+                    ? 'Bật/tắt pháo hoa Đêm 30'
+                    : 'Pháo hoa chỉ bắn từ 19:00 Đêm 30 Tết đến 04:00 sáng Mùng 1'
+                }
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  fireworks
-                    ? 'border-[#e6b85c]/45 bg-[#e6b85c]/14 text-[#f5d380]'
-                    : 'border-white/12 text-[#a89c8a] hover:text-white'
+                  !fireworksAllowed
+                    ? 'cursor-not-allowed border-white/8 text-[#6f665a] opacity-70'
+                    : fireworks
+                      ? 'border-[#e6b85c]/45 bg-[#e6b85c]/14 text-[#f5d380]'
+                      : 'border-white/12 text-[#a89c8a] hover:text-white'
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Pháo hoa</span>
+                <span className="hidden sm:inline">{fireworksAllowed ? 'Pháo hoa' : 'Pháo hoa (Đêm 30)'}</span>
               </button>
 
               <button

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUp,
   BookOpen,
+  CalendarDays,
   CheckCircle2,
   Coins,
   Compass,
@@ -12,6 +13,7 @@ import {
   Flame,
   Footprints,
   Gift,
+  Lock,
   Navigation,
   RotateCcw,
   ScrollText,
@@ -25,8 +27,13 @@ import {
   LANTERN_COST_XP,
   LESSON_REWARD_TURNS,
   LESSON_REWARD_XP,
+  TET_CALENDAR_DAYS,
   TET_STALL_QUESTS,
+  getActiveVillageActivities,
+  getCalendarDayStatus,
   type GuidedTarget,
+  type TetCalendarDay,
+  type TetDayId,
   type TetGameplayState,
   type TetStallQuest,
 } from '../tet/gameplay';
@@ -58,6 +65,7 @@ export function MiniQuestCornerCard({
   const totalQuests = TET_STALL_QUESTS.length;
   const openedLixi = state.openedLixiIndices.length;
   const needsLesson = state.lixiTurns <= 0 && openedLixi < TET_LIXI_COUNT;
+  const activeDay = TET_CALENDAR_DAYS[state.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
 
   return (
     <section
@@ -68,9 +76,9 @@ export function MiniQuestCornerCard({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-[#ffe294]">
-          <Sparkles className="h-3.5 w-3.5 text-[#d8ff74]" />
-          <span className="font-mono-num">
-            Sắm Tết {completedQuests}/{totalQuests} · Lì xì {openedLixi}/{TET_LIXI_COUNT}
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#d8ff74]" />
+          <span className="font-mono-num truncate">
+            {activeDay.shortLabel} · Sắm {completedQuests}/{totalQuests} · Lì xì {openedLixi}/{TET_LIXI_COUNT}
           </span>
         </div>
         <button
@@ -236,6 +244,8 @@ export function WalkModeOverlay({ onWalkInput, onExitWalk }: WalkModeOverlayProp
 interface TetHudBarProps {
   state: TetGameplayState;
   questOpen: boolean;
+  drawerTab: 'calendar' | 'quests';
+  onOpenCalendar: () => void;
   onToggleQuest: () => void;
   onOpenDinh: () => void;
   onOpenAoSen: () => void;
@@ -244,12 +254,17 @@ interface TetHudBarProps {
 export function TetHudBar({
   state,
   questOpen,
+  drawerTab,
+  onOpenCalendar,
   onToggleQuest,
   onOpenDinh,
   onOpenAoSen,
 }: TetHudBarProps) {
   const completedCount = state.completedQuestStalls.length;
   const allQuestsDone = completedCount >= TET_STALL_QUESTS.length;
+  const activeDay = TET_CALENDAR_DAYS[state.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
+  const calendarHighlighted = questOpen && drawerTab === 'calendar';
+  const questsHighlighted = questOpen && drawerTab === 'quests';
 
   return (
     <div
@@ -292,7 +307,25 @@ export function TetHudBar({
         </div>
       </div>
 
-      {/* Quick Landmark triggers */}
+      {/* Quick Calendar & Landmark triggers */}
+      <button
+        type="button"
+        onClick={onOpenCalendar}
+        aria-expanded={calendarHighlighted}
+        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-xl transition-colors ${
+          calendarHighlighted
+            ? 'border-[#f5c451] bg-[#e6b85c] text-[#1a1206]'
+            : 'border-[#e6b85c]/35 text-[#ffe396] hover:border-[#f5c451]'
+        }`}
+        style={calendarHighlighted ? undefined : { backgroundColor: 'rgba(18, 13, 27, 0.94)' }}
+        data-testid="hud-btn-calendar"
+      >
+        <CalendarDays className="h-3.5 w-3.5" />
+        <span className="font-mono-num">
+          {activeDay.shortLabel} ({state.claimedDayIds.length}/{TET_CALENDAR_DAYS.length})
+        </span>
+      </button>
+
       <button
         type="button"
         onClick={onOpenDinh}
@@ -301,7 +334,7 @@ export function TetHudBar({
         data-testid="hud-btn-dinh"
       >
         <ScrollText className="h-3.5 w-3.5 text-[#f5c451]" />
-        <span className="hidden sm:inline">Đình Làng</span>
+        <span className="hidden md:inline">Đình Làng</span>
       </button>
 
       <button
@@ -312,23 +345,23 @@ export function TetHudBar({
         data-testid="hud-btn-aosen"
       >
         <Flame className="h-3.5 w-3.5 text-[#ff99aa]" />
-        <span className="hidden sm:inline">Hoa Đăng ({state.lanterns.length})</span>
+        <span className="hidden lg:inline">Hoa Đăng ({state.lanterns.length})</span>
       </button>
 
       {/* Main Quest Drawer Toggle */}
       <button
         type="button"
         onClick={onToggleQuest}
-        aria-expanded={questOpen}
+        aria-expanded={questsHighlighted}
         data-testid="hud-btn-quests"
         className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-xl transition-colors ${
-          questOpen
+          questsHighlighted
             ? 'border-[#f5c451] bg-[#e6b85c] text-[#1a1206]'
             : allQuestsDone && !state.grandChestClaimed
               ? 'border-[#f5c451] bg-[#781b19] text-[#ffe8a6] hover:bg-[#8e221f]'
               : 'border-[#e6b85c]/45 text-[#ffe396] hover:border-[#f5c451]'
         }`}
-        style={questOpen || (allQuestsDone && !state.grandChestClaimed) ? undefined : { backgroundColor: 'rgba(26, 18, 36, 0.95)' }}
+        style={questsHighlighted || (allQuestsDone && !state.grandChestClaimed) ? undefined : { backgroundColor: 'rgba(26, 18, 36, 0.95)' }}
       >
         <Trophy className="h-3.5 w-3.5" />
         <span>
@@ -341,8 +374,14 @@ export function TetHudBar({
 
 interface TetQuestDrawerProps {
   open: boolean;
+  drawerTab: 'calendar' | 'quests';
+  onChangeDrawerTab: (tab: 'calendar' | 'quests') => void;
   state: TetGameplayState;
   onClose: () => void;
+  onSelectDay: (dayIndex: number) => void;
+  onSelectHour: (hour: number) => void;
+  onClaimDay: (dayId: TetDayId) => void;
+  onFocusDayAction: (day: TetCalendarDay) => void;
   onCompleteLesson: () => void;
   onSelectStallQuest: (quest: TetStallQuest) => void;
   onOpenDinh: () => void;
@@ -352,8 +391,14 @@ interface TetQuestDrawerProps {
 
 export function TetQuestDrawer({
   open,
+  drawerTab,
+  onChangeDrawerTab,
   state,
   onClose,
+  onSelectDay,
+  onSelectHour,
+  onClaimDay,
+  onFocusDayAction,
   onCompleteLesson,
   onSelectStallQuest,
   onOpenDinh,
@@ -366,10 +411,13 @@ export function TetQuestDrawer({
   const totalQuests = TET_STALL_QUESTS.length;
   const pct = Math.round((completedCount / totalQuests) * 100);
   const allQuestsDone = completedCount >= totalQuests;
+  const activeDay = TET_CALENDAR_DAYS[state.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
+  const activities = getActiveVillageActivities(activeDay.id, state.simulatedHour);
+  const SIM_HOURS = [1, 4, 9, 16, 19, 22] as const;
 
   return (
     <aside
-      className="tet-scroll fixed right-4 top-16 z-30 flex max-h-[calc(100vh-148px)] w-[min(388px,92vw)] flex-col overflow-hidden rounded-xl border border-[#e6b85c]/30 text-[#f5efe3] shadow-2xl"
+      className="tet-scroll fixed right-4 top-16 z-30 flex max-h-[calc(100vh-148px)] w-[min(410px,92vw)] flex-col overflow-hidden rounded-xl border border-[#e6b85c]/30 text-[#f5efe3] shadow-2xl"
       style={{ backgroundColor: 'rgba(18, 13, 27, 0.96)' }}
       aria-label="Bảng nhiệm vụ sự kiện Tết"
       data-testid="quest-drawer"
@@ -377,8 +425,12 @@ export function TetQuestDrawer({
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
         <div>
-          <p className="text-[11px] font-medium text-[#e6b85c]">Sự kiện Tết · learn-and-earn</p>
-          <h2 className="font-display text-lg font-semibold text-[#faf2e3]">Hành Trình Đêm 30</h2>
+          <p className="text-[11px] font-medium text-[#e6b85c]">
+            Tuần lễ Tết · {activeDay.shortLabel} ({state.claimedDayIds.length}/{TET_CALENDAR_DAYS.length} mốc)
+          </p>
+          <h2 className="font-display text-lg font-semibold text-[#faf2e3]">
+            Hành Trình 27 Tết – Mùng 4
+          </h2>
         </div>
         <button
           type="button"
@@ -390,136 +442,343 @@ export function TetQuestDrawer({
         </button>
       </div>
 
+      {/* Drawer Tabs */}
+      <div className="flex items-center gap-1.5 border-b border-white/10 bg-[#130e1d] px-4 py-2 text-xs">
+        <button
+          type="button"
+          onClick={() => onChangeDrawerTab('calendar')}
+          data-testid="drawer-tab-calendar"
+          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+            drawerTab === 'calendar'
+              ? 'bg-[#e6b85c] text-[#1a1206]'
+              : 'text-[#cfc4b2] hover:bg-white/8 hover:text-white'
+          }`}
+        >
+          <CalendarDays className="h-3.5 w-3.5" />
+          Lịch 27 Tết – Mùng 4
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeDrawerTab('quests')}
+          data-testid="drawer-tab-quests"
+          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+            drawerTab === 'quests'
+              ? 'bg-[#e6b85c] text-[#1a1206]'
+              : 'text-[#cfc4b2] hover:bg-white/8 hover:text-white'
+          }`}
+        >
+          <Trophy className="h-3.5 w-3.5" />
+          Sắm Tết & Học bài
+        </button>
+      </div>
+
       <div className="tet-scroll flex-1 space-y-4 overflow-y-auto p-4 text-xs">
-        {/* 1. Learn -> Earn -> Play Bridge */}
-        <section className="rounded-xl border border-[#72a968]/30 bg-[#152019] p-3.5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-1.5 font-semibold text-[#bde4b2]">
-                <BookOpen className="h-3.5 w-3.5" />
-                <span>Học bài nhận lượt Hái Lộc</span>
+        {drawerTab === 'calendar' ? (
+          <>
+            {/* Interactive Day Simulator */}
+            <section className="rounded-xl border border-[#e6b85c]/25 bg-[#1b1429] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#ffe090]">Giả lập ngày thực tế</span>
+                <span className="text-[11px] text-[#b9ae9c]">Tự đổi ánh sáng chợ</span>
               </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-[#bdd0ba]">
-                Mỗi bài học hoàn thành trong <span className="font-medium text-white">learn-and-earn</span> cộng{' '}
-                <span className="font-mono-num text-[#ffe396]">+{LESSON_REWARD_XP * state.xpBoostMultiplier} XP</span> và{' '}
-                <span className="font-mono-num text-[#ffc2b8]">+{LESSON_REWARD_TURNS} lượt lì xì</span>.
-              </p>
-            </div>
-            <span className="font-mono-num shrink-0 rounded-md bg-white/8 px-2 py-0.5 text-[11px] text-[#cfe3c8]">
-              {state.lessonsCompleted} bài
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onCompleteLesson}
-            data-testid="btn-simulate-lesson"
-            className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#69a45f] px-3 py-2 text-xs font-semibold text-[#0d190c] transition-colors hover:bg-[#7ab870]"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            Hoàn thành 1 bài học (+{LESSON_REWARD_XP * state.xpBoostMultiplier} XP · +{LESSON_REWARD_TURNS} lượt)
-          </button>
-        </section>
-
-        {/* 2. Sắm Tết 5 Quests */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-[#f3dfb7]">Sắm 5 món Tết cùng Bà Con</h3>
-            <span className="font-mono-num text-[11px] text-[#e6b85c]">
-              {completedCount}/{totalQuests} ({pct}%)
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full rounded-full bg-[#e6b85c] transition-all duration-300"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-
-          <div className="space-y-2">
-            {TET_STALL_QUESTS.map((q) => {
-              const done = state.completedQuestStalls.includes(q.stallIndex);
-              return (
-                <div
-                  key={q.id}
-                  className={`flex items-center justify-between gap-2.5 rounded-lg border px-3 py-2 transition-colors ${
-                    done
-                      ? 'border-[#81b973]/30 bg-[#172119]/75'
-                      : 'border-white/10 bg-[#211a30]/80 hover:border-[#e6b85c]/40'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-base shrink-0" aria-hidden="true">
-                      {q.itemIcon}
-                    </span>
-                    <div className="min-w-0">
-                      <p className={`truncate font-medium ${done ? 'text-[#c2e5b7]' : 'text-[#faf2e3]'}`}>
-                        {q.itemName}
-                      </p>
-                      <p className="text-[11px] text-[#b4a999]">
-                        {q.npcName} · +{q.rewardXp * state.xpBoostMultiplier} XP · +{q.rewardTurns} lượt
-                      </p>
-                    </div>
-                  </div>
-                  {done ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#9ad97e]">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Đã sắm
-                    </span>
-                  ) : (
+              <div className="mt-2 grid grid-cols-4 gap-1.5">
+                {TET_CALENDAR_DAYS.map((day) => {
+                  const isActive = day.dayIndex === state.currentDayIndex;
+                  const isClaimed = state.claimedDayIds.includes(day.id);
+                  return (
                     <button
+                      key={day.id}
                       type="button"
-                      onClick={() => onSelectStallQuest(q)}
-                      data-testid={`quest-go-${q.id}`}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#e6b85c]/18 px-2.5 py-1.5 text-[11px] font-semibold text-[#ffe090] transition-colors hover:bg-[#e6b85c] hover:text-[#1a1206]"
+                      onClick={() => onSelectDay(day.dayIndex)}
+                      data-testid={`sim-day-${day.id}`}
+                      className={`relative rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        isActive
+                          ? 'border-[#f5c451] bg-[#e6b85c] font-semibold text-[#1a1206]'
+                          : isClaimed
+                            ? 'border-[#8ad078]/35 bg-[#172419] text-[#bde8b0] hover:border-[#8ad078]/70'
+                            : 'border-white/12 bg-[#231b35] text-[#dfd4c2] hover:border-[#e6b85c]/50'
+                      }`}
                     >
-                      <Compass className="h-3 w-3" />
-                      Tới sạp
+                      {day.shortLabel}
                     </button>
-                  )}
+                  );
+                })}
+              </div>
+
+              {/* Simulated Hour Row */}
+              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                <span className="text-[11px] font-medium text-[#d7ccb8]">Giờ trong ngày</span>
+                <span className="font-mono-num text-[11px] font-semibold text-[#ffe090]">
+                  {String(activities.hour).padStart(2, '0')}:00
+                </span>
+              </div>
+              <div className="mt-1.5 grid grid-cols-6 gap-1">
+                {SIM_HOURS.map((h) => {
+                  const active = activities.hour === h;
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => onSelectHour(h)}
+                      data-testid={`sim-hour-${h}`}
+                      className={`font-mono-num rounded border px-1 py-1 text-[10px] font-medium transition-colors ${
+                        active
+                          ? 'border-[#f5c451] bg-[#e6b85c] font-semibold text-[#1a1206]'
+                          : 'border-white/10 bg-[#231b35] text-[#cfc4b2] hover:border-[#e6b85c]/50'
+                      }`}
+                    >
+                      {String(h).padStart(2, '0')}h
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-2.5 rounded-lg bg-[#120d1b] px-2.5 py-2 text-[11px] leading-snug">
+                <p className="text-[#e6dccb]">
+                  <span className="font-semibold text-[#ffe090]">Hoạt động làng:</span>{' '}
+                  {activities.activityLabels.join(' · ')}
+                </p>
+                <p className={`mt-1 font-medium ${activities.fireworksAllowed ? 'text-[#9ad97e]' : 'text-[#b4a999]'}`}>
+                  {activities.fireworksAllowed
+                    ? 'Pháo hoa Đêm 30 đang bắn (mở 19:00 Đêm 30 – 04:00 sáng Mùng 1).'
+                    : 'Chưa có pháo hoa (chỉ bắn từ 19:00 Đêm 30 đến 04:00 sáng Mùng 1).'}
+                </p>
+              </div>
+            </section>
+
+            {/* Grace & Catch-up Policy Banner */}
+            <div className="rounded-xl border border-[#72a968]/30 bg-[#141f18] px-3 py-2.5 text-[11px] leading-relaxed text-[#c6dec1]">
+              <span className="font-semibold text-[#e1f5db]">Nhịp chơi ngày Tết:</span> Đêm 30 vào nhận thẳng Rương Tết, Mùng 1 hái lì xì không cần làm bài, Mùng 2 xin chữ Đình Làng. Bận hôm nào vẫn làm bù được sau, đạt tối thiểu <span className="font-semibold text-[#ffe396]">5/8 mốc ngày</span> + 2 bài học là mở Đại Lộc Mùng 4!
+            </div>
+
+            {/* 8-Day Cards */}
+            <section className="space-y-2.5">
+              {TET_CALENDAR_DAYS.map((day) => {
+                const status = getCalendarDayStatus(state, day.dayIndex);
+                if (!status) return null;
+                const isToday = day.dayIndex === state.currentDayIndex;
+                const moodLabel =
+                  day.suggestedMood === 'night'
+                    ? 'Đêm 30'
+                    : day.suggestedMood === 'dusk'
+                      ? 'Hoàng hôn'
+                      : 'Sáng xuân';
+
+                return (
+                  <article
+                    key={day.id}
+                    data-testid={`calendar-day-${day.id}`}
+                    className={`rounded-xl border p-3 transition-colors ${
+                      status.claimed
+                        ? 'border-[#81b973]/30 bg-[#162119]/85'
+                        : isToday
+                          ? 'border-[#f5c451]/65 bg-[#251b36]'
+                          : !status.unlocked
+                            ? 'border-white/8 bg-[#151020]/70 opacity-75'
+                            : 'border-white/14 bg-[#1f1830]'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="font-semibold text-[#faf2e3]">{day.title}</h3>
+                          {isToday && (
+                            <span className="rounded bg-[#e6b85c]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#ffe396]">
+                              Hôm nay
+                            </span>
+                          )}
+                          {status.isCatchUp && (
+                            <span
+                              data-testid={`catchup-badge-${day.id}`}
+                              className="rounded bg-[#d48b35]/22 px-1.5 py-0.5 text-[10px] font-semibold text-[#ffd08f]"
+                            >
+                              Làm bù được
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-snug text-[#d4cab7]">{day.taskSummary}</p>
+                      </div>
+                      <span className="shrink-0 rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-[#c7bca9]">
+                        {moodLabel}
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 flex items-center justify-between gap-2">
+                      <span className="font-mono-num text-[11px] text-[#f5d27b]">
+                        +{day.rewardXp * state.xpBoostMultiplier} XP · +{day.rewardTurns} lượt
+                        {day.rewardVnd > 0 ? ` · +${formatVnd(day.rewardVnd)}` : ''}
+                      </span>
+
+                      {status.claimed ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#9ad97e]">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Đã nhận
+                        </span>
+                      ) : !status.unlocked ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[#9b9080]">
+                          <Lock className="h-3 w-3" />
+                          Mở vào {day.shortLabel}
+                        </span>
+                      ) : status.completed ? (
+                        <button
+                          type="button"
+                          onClick={() => onClaimDay(day.id)}
+                          data-testid={`claim-day-${day.id}`}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#e6b85c] px-2.5 py-1 text-[11px] font-semibold text-[#1a1206] transition-colors hover:bg-[#f2ca77]"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          Nhận thưởng
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onFocusDayAction(day)}
+                          data-testid={`focus-day-${day.id}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#e6b85c]/45 bg-[#e6b85c]/14 px-2.5 py-1 text-[11px] font-semibold text-[#ffe090] transition-colors hover:bg-[#e6b85c] hover:text-[#1a1206]"
+                        >
+                          <Compass className="h-3 w-3" />
+                          Thực hiện
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+          </>
+        ) : (
+          <>
+            {/* 1. Learn -> Earn -> Play Bridge */}
+            <section className="rounded-xl border border-[#72a968]/30 bg-[#152019] p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 font-semibold text-[#bde4b2]">
+                    <BookOpen className="h-3.5 w-3.5" />
+                    <span>Học bài nhận lượt Hái Lộc</span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#bdd0ba]">
+                    Mỗi bài học hoàn thành trong <span className="font-medium text-white">learn-and-earn</span> cộng{' '}
+                    <span className="font-mono-num text-[#ffe396]">+{LESSON_REWARD_XP * state.xpBoostMultiplier} XP</span> và{' '}
+                    <span className="font-mono-num text-[#ffc2b8]">+{LESSON_REWARD_TURNS} lượt lì xì</span>.
+                  </p>
                 </div>
-              );
-            })}
-          </div>
-        </section>
+                <span className="font-mono-num shrink-0 rounded-md bg-white/8 px-2 py-0.5 text-[11px] text-[#cfe3c8]">
+                  {state.lessonsCompleted} bài
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onCompleteLesson}
+                data-testid="btn-simulate-lesson"
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#69a45f] px-3 py-2 text-xs font-semibold text-[#0d190c] transition-colors hover:bg-[#7ab870]"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Hoàn thành 1 bài học (+{LESSON_REWARD_XP * state.xpBoostMultiplier} XP · +{LESSON_REWARD_TURNS} lượt)
+              </button>
+            </section>
 
-        {/* 3. Landmarks: Đình Làng & Ao Sen */}
-        <section className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={onOpenDinh}
-            className="flex flex-col items-start rounded-xl border border-[#e6b85c]/25 bg-[#241b35] p-3 text-left transition-colors hover:border-[#e6b85c]/60"
-          >
-            <span className="text-[11px] font-semibold text-[#ffe090]">
-              {state.fortuneSlip ? `Quẻ ${state.fortuneSlip.calligraphy} (x2 XP)` : 'Đình Làng · Xin Chữ'}
-            </span>
-            <span className="mt-1 text-[11px] text-[#c7bca9]">
-              {allQuestsDone && !state.grandChestClaimed
-                ? 'Đủ 5/5 món! Mở Rương Giao Thừa'
-                : state.fortuneSlip
-                  ? state.fortuneSlip.title
-                  : 'Nhận lộc x2 XP & pháo hoa'}
-            </span>
-          </button>
+            {/* 2. Sắm Tết 5 Quests */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-[#f3dfb7]">Sắm 5 món Tết cùng Bà Con</h3>
+                <span className="font-mono-num text-[11px] text-[#e6b85c]">
+                  {completedCount}/{totalQuests} ({pct}%)
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-[#e6b85c] transition-all duration-300"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
 
-          <button
-            type="button"
-            onClick={onOpenAoSen}
-            className="flex flex-col items-start rounded-xl border border-[#ff99aa]/25 bg-[#26192c] p-3 text-left transition-colors hover:border-[#ff99aa]/60"
-          >
-            <span className="text-[11px] font-semibold text-[#ffb3c0]">
-              Ao Sen · Hoa Đăng ({state.lanterns.length})
-            </span>
-            <span className="mt-1 text-[11px] text-[#c7bca9]">
-              Đổi {LANTERN_COST_XP} XP thả đèn ước nguyện trên hồ
-            </span>
-          </button>
-        </section>
+              <div className="space-y-2">
+                {TET_STALL_QUESTS.map((q) => {
+                  const done = state.completedQuestStalls.includes(q.stallIndex);
+                  return (
+                    <div
+                      key={q.id}
+                      className={`flex items-center justify-between gap-2.5 rounded-lg border px-3 py-2 transition-colors ${
+                        done
+                          ? 'border-[#81b973]/30 bg-[#172119]/75'
+                          : 'border-white/10 bg-[#211a30]/80 hover:border-[#e6b85c]/40'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-base shrink-0" aria-hidden="true">
+                          {q.itemIcon}
+                        </span>
+                        <div className="min-w-0">
+                          <p className={`truncate font-medium ${done ? 'text-[#c2e5b7]' : 'text-[#faf2e3]'}`}>
+                            {q.itemName}
+                          </p>
+                          <p className="text-[11px] text-[#b4a999]">
+                            {q.npcName} · +{q.rewardXp * state.xpBoostMultiplier} XP · +{q.rewardTurns} lượt
+                          </p>
+                        </div>
+                      </div>
+                      {done ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[#9ad97e]">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Đã sắm
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectStallQuest(q)}
+                          data-testid={`quest-go-${q.id}`}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#e6b85c]/18 px-2.5 py-1.5 text-[11px] font-semibold text-[#ffe090] transition-colors hover:bg-[#e6b85c] hover:text-[#1a1206]"
+                        >
+                          <Compass className="h-3 w-3" />
+                          Tới sạp
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* 3. Landmarks: Đình Làng & Ao Sen */}
+            <section className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenDinh}
+                className="flex flex-col items-start rounded-xl border border-[#e6b85c]/25 bg-[#241b35] p-3 text-left transition-colors hover:border-[#e6b85c]/60"
+              >
+                <span className="text-[11px] font-semibold text-[#ffe090]">
+                  {state.fortuneSlip ? `Quẻ ${state.fortuneSlip.calligraphy} (x2 XP)` : 'Đình Làng · Xin Chữ'}
+                </span>
+                <span className="mt-1 text-[11px] text-[#c7bca9]">
+                  {allQuestsDone && !state.grandChestClaimed
+                    ? 'Đủ 5/5 món! Mở Rương Giao Thừa'
+                    : state.fortuneSlip
+                      ? state.fortuneSlip.title
+                      : 'Nhận lộc x2 XP & pháo hoa'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAoSen}
+                className="flex flex-col items-start rounded-xl border border-[#ff99aa]/25 bg-[#26192c] p-3 text-left transition-colors hover:border-[#ff99aa]/60"
+              >
+                <span className="text-[11px] font-semibold text-[#ffb3c0]">
+                  Ao Sen · Hoa Đăng ({state.lanterns.length})
+                </span>
+                <span className="mt-1 text-[11px] text-[#c7bca9]">
+                  Đổi {LANTERN_COST_XP} XP thả đèn ước nguyện trên hồ
+                </span>
+              </button>
+            </section>
+          </>
+        )}
       </div>
 
       {/* Footer reset */}
       <div className="flex items-center justify-between border-t border-white/10 bg-[#120d1b] px-4 py-2.5">
         <span className="text-[11px] text-[#9b9080]">
-          Lì xì đã mở: {state.openedLixiIndices.length}/{TET_LIXI_COUNT}
+          Lì xì đã mở: {state.openedLixiIndices.length}/{TET_LIXI_COUNT} · Mốc ngày: {state.claimedDayIds.length}/{TET_CALENDAR_DAYS.length}
         </span>
         <button
           type="button"
@@ -683,7 +942,8 @@ export function DinhLangModal({
 
   const completedCount = state.completedQuestStalls.length;
   const totalQuests = TET_STALL_QUESTS.length;
-  const readyForChest = completedCount >= totalQuests && !state.grandChestClaimed;
+  const isNewYearsEveOrLater = state.currentDayIndex >= 3;
+  const readyForChest = (completedCount >= totalQuests || isNewYearsEveOrLater) && !state.grandChestClaimed;
 
   return (
     <div
@@ -757,11 +1017,13 @@ export function DinhLangModal({
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#f3dfb7]">Rương Lộc Giao Thừa</span>
             <span className="font-mono-num text-[11px] text-[#e6b85c]">
-              {completedCount}/{totalQuests} món Sắm Tết
+              {isNewYearsEveOrLater ? 'Đã mở cổng Đêm 30' : `${completedCount}/${totalQuests} món Sắm Tết`}
             </span>
           </div>
           <p className="mt-1.5 text-xs text-[#c7bca9]">
-            Sắm đủ 5 món Tết ở chợ quê để mở Rương Giao Thừa: nhận{' '}
+            {isNewYearsEveOrLater
+              ? 'Đã sang Đêm 30 Tết — vào nhận ngay Rương Lộc không cần làm bài: nhận '
+              : 'Sắm đủ 5 món Tết để mở sớm (hoặc đợi Đêm 30 nhận luôn không cần làm bài): '}
             <span className="font-mono-num text-[#ffe396]">+{120 * state.xpBoostMultiplier} XP</span>,{' '}
             <span className="font-mono-num text-[#c9f2b4]">+50.000đ</span> và{' '}
             <span className="font-mono-num text-[#ffc2b8]">+3 lượt lì xì</span>.
@@ -787,7 +1049,7 @@ export function DinhLangModal({
               <Trophy className="h-4 w-4" />
               {readyForChest
                 ? 'Mở Rương Lộc Giao Thừa ngay'
-                : `Cần thêm ${totalQuests - completedCount} món Sắm Tết nữa`}
+                : `Cần thêm ${totalQuests - completedCount} món Sắm Tết (hoặc đợi Đêm 30)`}
             </button>
           )}
         </div>

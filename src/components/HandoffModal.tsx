@@ -112,7 +112,7 @@ export function HandoffModal({ open, onClose }: HandoffModalProps) {
             <>
               <section className="space-y-3">
                 <h3 className="text-sm font-semibold text-[#f4e4bf]">
-                  5 Cơ chế Gameplay (Learn → Earn → Play & Dẫn đường)
+                  6 Cơ chế Gameplay (Learn → Earn → Play · Lịch 27 Tết – Mùng 4)
                 </h3>
                 <div className="space-y-3">
                   {GAMEPLAY_MECHANICS_SPEC.map((item) => (

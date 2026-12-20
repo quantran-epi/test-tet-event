@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import type { TetMaterials } from './materials';
 import { animateCyclistPedal, animatePersonWalk, createPersonFigure, lerpAngle } from './stalls';
 
+import type { VillageActivityState } from './gameplay';
+
 export interface VillageLifeHandle {
   peopleGroup: THREE.Group;
   propsGroup: THREE.Group;
   hearthLights: THREE.PointLight[];
   update: (elapsed: number, dt: number) => void;
   setPeopleVisible: (visible: boolean) => void;
+  setActivities: (activities: VillageActivityState) => void;
   dispose: () => void;
 }
 
@@ -65,13 +68,43 @@ interface SweeperEntry {
 }
 
 interface HearthEntry {
+  hearthGroup: THREE.Group;
+  tenderWrap: THREE.Group;
   light: THREE.PointLight;
+  hasRealLight: boolean;
   fireMeshes: THREE.Mesh[];
   smokeGeo: THREE.BufferGeometry;
   smokeBase: THREE.Vector3;
   tenderGroup: THREE.Group;
   stickPivot: THREE.Group;
   phase: number;
+}
+
+interface WrapCrafterEntry {
+  group: THREE.Group;
+  baseRy: number;
+  phase: number;
+}
+
+interface GiaoThuaAltarEntry {
+  smokeGeo: THREE.BufferGeometry;
+  smokeBaseY: number;
+  candles: THREE.Sprite[];
+  phase: number;
+}
+
+interface GiaoThuaWorshipperEntry {
+  group: THREE.Group;
+  phase: number;
+}
+
+interface FireworkWatcherEntry {
+  group: THREE.Group;
+  baseY: number;
+  baseRy: number;
+  phase: number;
+  role: 'point' | 'cheer' | 'lantern';
+  lantern?: THREE.Object3D;
 }
 
 interface KidEntry {
@@ -527,7 +560,10 @@ function buildCookingHearth(
   return {
     hearthGroup: hg,
     entry: {
+      hearthGroup: hg,
+      tenderWrap: hg,
       light,
+      hasRealLight: withPointLight,
       fireMeshes,
       smokeGeo,
       smokeBase: new THREE.Vector3(0, 0.78, 0),
@@ -538,10 +574,221 @@ function buildCookingHearth(
   };
 }
 
+function buildWrappingStation(mats: TetMaterials, withBasket: boolean): THREE.Group {
+  const g = new THREE.Group();
+
+  // Woven sedge mat (chiếu cói) with crimson cloth edge
+  const matMesh = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.024, 1.56), mats.sedgeMat);
+  matMesh.position.y = 0.012;
+  matMesh.receiveShadow = true;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.018, 1.62), mats.lacquerRed);
+  trim.position.y = 0.008;
+  g.add(trim, matMesh);
+
+  // Center bamboo flat tray (mẹt tre)
+  const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.022, 6, 18), mats.bamboo);
+  trayRim.rotation.x = Math.PI / 2;
+  trayRim.position.y = 0.05;
+  const trayBase = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.39, 0.024, 16), mats.metTre);
+  trayBase.position.y = 0.036;
+  g.add(trayRim, trayBase);
+
+  // Stacks of fresh green lá dong
+  for (let i = 0; i < 4; i++) {
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.012, 0.28), mats.bananaLeaf);
+    leaf.position.set(-0.48 + (i % 2) * 0.06, 0.035 + i * 0.014, 0.28 - (i % 2) * 0.05);
+    leaf.rotation.y = 0.28 + i * 0.14;
+    g.add(leaf);
+  }
+
+  // Ceramic bowls with sticky rice (gạo nếp) & yellow mung bean (đậu xanh)
+  const riceBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.1, 0.09, 10), mats.ceramicBlueWhite);
+  riceBowl.position.set(0.5, 0.068, 0.26);
+  const riceMound = new THREE.Mesh(
+    new THREE.SphereGeometry(0.115, 8, 6),
+    new THREE.MeshStandardMaterial({ color: 0xf4efe4, roughness: 0.72 })
+  );
+  riceMound.scale.set(1, 0.55, 1);
+  riceMound.position.set(0.5, 0.1, 0.26);
+
+  const beanBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.085, 0.08, 10), mats.celadon);
+  beanBowl.position.set(0.46, 0.064, -0.22);
+  const beanMound = new THREE.Mesh(
+    new THREE.SphereGeometry(0.095, 8, 6),
+    new THREE.MeshStandardMaterial({ color: 0xe8c448, roughness: 0.68 })
+  );
+  beanMound.scale.set(1, 0.58, 1);
+  beanMound.position.set(0.46, 0.095, -0.22);
+  g.add(riceBowl, riceMound, beanBowl, beanMound);
+
+  // Wooden square frame (khuôn gói bánh chưng) & 3 finished green Bánh Chưng with bamboo ties
+  const mold = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.24), mats.woodWarm);
+  mold.position.set(0.02, 0.082, 0.04);
+  const inLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.082, 0.21), mats.bananaLeaf);
+  inLeaf.position.set(0.02, 0.088, 0.04);
+  g.add(mold, inLeaf);
+
+  const banhPositions: Array<[number, number, number, number]> = [
+    [-0.18, 0.085, -0.14, 0.25],
+    [-0.24, 0.085, 0.12, -0.18],
+    [-0.16, 0.158, -0.02, 0.45],
+  ];
+  banhPositions.forEach(([bx, by, bz, rot]) => {
+    const cake = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.072, 0.19), mats.bananaLeaf);
+    cake.position.set(bx, by, bz);
+    cake.rotation.y = rot;
+    const lat1 = new THREE.Mesh(new THREE.BoxGeometry(0.196, 0.076, 0.014), mats.bamboo);
+    lat1.position.set(bx, by, bz);
+    lat1.rotation.y = rot;
+    const lat2 = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.076, 0.196), mats.bamboo);
+    lat2.position.set(bx, by, bz);
+    lat2.rotation.y = rot;
+    g.add(cake, lat1, lat2);
+  });
+
+  if (withBasket) {
+    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.2, 0.18, 12), mats.weave);
+    basket.position.set(-0.72, 0.09, -0.45);
+    const stackedCake = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.075, 0.2), mats.bananaLeaf);
+    stackedCake.position.set(-0.72, 0.2, -0.45);
+    g.add(basket, stackedCake);
+  }
+
+  return g;
+}
+
+function buildGiaoThuaAltar(mats: TetMaterials, phase: number): {
+  group: THREE.Group;
+  entry: GiaoThuaAltarEntry;
+} {
+  const g = new THREE.Group();
+
+  // Traditional wooden offering table covered with festive crimson cloth
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, 0.62), mats.woodDark);
+  top.position.y = 0.78;
+  top.castShadow = true;
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.032, 0.66), mats.lacquerRed);
+  cloth.position.y = 0.805;
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.34, 0.025), mats.lacquerRed);
+  apron.position.set(0, 0.62, 0.315);
+  const goldTrim = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.035, 0.03), mats.gold);
+  goldTrim.position.set(0, 0.46, 0.318);
+  g.add(top, cloth, apron, goldTrim);
+
+  [-0.44, 0.44].forEach((lx) => {
+    [-0.24, 0.24].forEach((lz) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.76, 0.065), mats.woodDark);
+      leg.position.set(lx, 0.38, lz);
+      g.add(leg);
+    });
+  });
+
+  // Brass incense burner (bát hương) in center back with 3 glowing-tip incense sticks
+  const burner = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.075, 0.13, 12), mats.gold);
+  burner.position.set(0, 0.885, -0.06);
+  g.add(burner);
+
+  const stickMat = new THREE.MeshBasicMaterial({ color: 0xa43a2a });
+  const tipMat = new THREE.MeshBasicMaterial({ color: 0xff5422 });
+  [-0.028, 0, 0.028].forEach((sx, idx) => {
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.28, 4), stickMat);
+    st.position.set(sx, 1.07, -0.06);
+    st.rotation.z = (idx - 1) * 0.12;
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.013, 5, 4), tipMat);
+    tip.position.set(sx - (idx - 1) * 0.016, 1.21, -0.06);
+    g.add(st, tip);
+  });
+
+  // Five-fruit platter (mâm ngũ quả) & bright red xôi gấc + bánh chưng
+  const platter = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.12, 0.045, 12), mats.ceramicBlueWhite);
+  platter.position.set(-0.28, 0.84, 0.04);
+  const pomelo = new THREE.Mesh(
+    new THREE.SphereGeometry(0.078, 8, 7),
+    new THREE.MeshStandardMaterial({ color: 0xd9c23b, roughness: 0.5 })
+  );
+  pomelo.position.set(-0.28, 0.91, 0.03);
+  const orangeMat = new THREE.MeshStandardMaterial({ color: 0xeb781e, roughness: 0.42 });
+  [-0.36, -0.2, -0.28].forEach((fx, fi) => {
+    const fr = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 5), orangeMat);
+    fr.position.set(fx, 0.885, fi === 2 ? 0.12 : 0.02);
+    g.add(fr);
+  });
+  const xoiPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.035, 12), mats.celadon);
+  xoiPlate.position.set(0.28, 0.835, 0.05);
+  const xoiMound = new THREE.Mesh(
+    new THREE.SphereGeometry(0.105, 8, 6),
+    new THREE.MeshStandardMaterial({ color: 0xc92c22, roughness: 0.6 })
+  );
+  xoiMound.scale.set(1, 0.65, 1);
+  xoiMound.position.set(0.28, 0.875, 0.05);
+  g.add(platter, pomelo, xoiPlate, xoiMound);
+
+  // Twin red altar candles with warm halo glow sprites
+  const candles: THREE.Sprite[] = [];
+  [-0.41, 0.41].forEach((cx) => {
+    const holder = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.052, 0.08, 8), mats.gold);
+    holder.position.set(cx, 0.86, 0.14);
+    const stick = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.14, 6),
+      new THREE.MeshStandardMaterial({ color: 0xbf2424, roughness: 0.45 })
+    );
+    stick.position.set(cx, 0.96, 0.14);
+    const flame = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: mats.glowDiscTex,
+        color: 0xffb348,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    flame.position.set(cx, 1.06, 0.14);
+    flame.scale.set(0.24, 0.28, 1);
+    g.add(holder, stick, flame);
+    candles.push(flame);
+  });
+
+  // Gentle fragrant incense smoke rising above brass burner
+  const smokeCount = 12;
+  const smokeBaseY = 1.22;
+  const smokePos = new Float32Array(smokeCount * 3);
+  for (let i = 0; i < smokeCount; i++) {
+    smokePos[i * 3] = 0;
+    smokePos[i * 3 + 1] = smokeBaseY + (i / smokeCount) * 1.4;
+    smokePos[i * 3 + 2] = -0.06;
+  }
+  const smokeGeo = new THREE.BufferGeometry();
+  smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+  const smokePts = new THREE.Points(
+    smokeGeo,
+    new THREE.PointsMaterial({
+      map: mats.softDotTex,
+      color: 0xe6e0ea,
+      size: 0.28,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    })
+  );
+  g.add(smokePts);
+
+  return {
+    group: g,
+    entry: {
+      smokeGeo,
+      smokeBaseY,
+      candles,
+      phase,
+    },
+  };
+}
+
 /**
  * Populates the entire surrounding Northern Vietnamese village with lively, authentic Tết life:
- * cooking bánh chưng hearths in house courtyards, sweepers, tea-drinking elders, shoulder-pole carriers,
- * cyclists hauling peach blossoms, well & pond workers, playful kids, watering gardeners, and pecking chickens.
+ * cooking bánh chưng hearths in house courtyards, front-yard wrapping mats (28-29 Tết),
+ * Giao Thừa outdoor incense altars & firework watching crowds (19h Đêm 30 - 04h Mùng 1),
+ * sweepers, tea-drinking elders, shoulder-pole carriers, cyclists, kids, and pecking chickens.
  */
 export function buildVillageLife(
   mats: TetMaterials,
@@ -554,6 +801,25 @@ export function buildVillageLife(
 
   const hearthLights: THREE.PointLight[] = [];
   const hearths: HearthEntry[] = [];
+  const wrapCrafters: WrapCrafterEntry[] = [];
+  const giaoThuaAltars: GiaoThuaAltarEntry[] = [];
+  const giaoThuaWorshippers: GiaoThuaWorshipperEntry[] = [];
+  const fireworkWatchers: FireworkWatcherEntry[] = [];
+
+  // Time-of-day sub-groups toggled smoothly by setActivities()
+  const wrappingPropsGroup = new THREE.Group();
+  const wrappingPeopleGroup = new THREE.Group();
+  const giaoThuaPropsGroup = new THREE.Group();
+  const giaoThuaPeopleGroup = new THREE.Group();
+  const fireworkCrowdGroup = new THREE.Group();
+  propsGroup.add(wrappingPropsGroup, giaoThuaPropsGroup);
+  peopleGroup.add(wrappingPeopleGroup, giaoThuaPeopleGroup, fireworkCrowdGroup);
+
+  let boilingActive = false;
+  let wrappingActive = false;
+  let giaoThuaActive = false;
+  let watchingFireworksActive = false;
+
   const sweepers: SweeperEntry[] = [];
   const walkers: WalkerEntry[] = [];
   const cyclists: CyclistEntry[] = [];
@@ -594,9 +860,18 @@ export function buildVillageLife(
     { x: 39.2, z: 12.5, ry: -1.48, phase: 2.2, realLight: false },
     { x: -25.4, z: 39.2, ry: 3.0, phase: 3.6, realLight: false },
   ];
-  hearthLocations.forEach((loc) => {
+  hearthLocations.forEach((loc, idx) => {
     const y = heightAt(loc.x, loc.z);
     const { hearthGroup, entry } = buildCookingHearth(mats, loc.x, y, loc.z, loc.ry, loc.phase, loc.realLight);
+    if (idx < 4) {
+      // Cooling bamboo tray with freshly boiled Bánh Chưng beside house courtyard hearths
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.19, 0.12, 10), mats.weave);
+      basket.position.set(0.7, 0.06, -0.35);
+      const cake = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.072, 0.19), mats.bananaLeaf);
+      cake.position.set(0.7, 0.14, -0.35);
+      cake.rotation.y = 0.35;
+      hearthGroup.add(basket, cake);
+    }
     propsGroup.add(hearthGroup);
     // Keep hearth tender inside peopleGroup so crowd toggle works cleanly
     hearthGroup.remove(entry.tenderGroup);
@@ -606,8 +881,157 @@ export function buildVillageLife(
     tenderWrap.rotation.y = loc.ry;
     tenderWrap.add(entry.tenderGroup, entry.stickPivot);
     peopleGroup.add(tenderWrap);
+    entry.tenderWrap = tenderWrap;
     hearths.push(entry);
     if (loc.realLight) hearthLights.push(entry.light);
+  });
+
+  /* ---------- 1b. Front-Yard Gói Bánh Chưng Mats (Active on 28 & 29 Tết) ---------- */
+  const wrappingLocations: Array<{ x: number; z: number; ry: number }> = [
+    { x: -17.4, z: 7.8, ry: 1.48 },
+    { x: 18.0, z: 4.8, ry: -1.52 },
+  ];
+  wrappingLocations.forEach((loc, sIdx) => {
+    const y = heightAt(loc.x, loc.z);
+    const station = buildWrappingStation(mats, true);
+    station.position.set(loc.x, y, loc.z);
+    station.rotation.y = loc.ry;
+    wrappingPropsGroup.add(station);
+
+    const craftersGroup = new THREE.Group();
+    craftersGroup.position.set(loc.x, y, loc.z);
+    craftersGroup.rotation.y = loc.ry;
+    const seatSpecs: Array<{ x: number; z: number; ry: number; hat: 'bun' | 'non-la' | 'khan-dong'; grandma?: boolean }> = [
+      { x: 0.02, z: -0.68, ry: 0.05, hat: 'bun', grandma: true },
+      { x: -0.64, z: 0.14, ry: 1.38, hat: 'non-la' },
+      { x: 0.66, z: 0.18, ry: -1.42, hat: 'khan-dong' },
+    ];
+    seatSpecs.forEach((sp, cIdx) => {
+      const fig = createPersonFigure(
+        {
+          robeColor: winterCoats[(sIdx * 3 + cIdx) % winterCoats.length],
+          pantsColor: 0x222026,
+          hat: sp.hat,
+          seated: true,
+          face: sp.grandma ? 'grandma' : undefined,
+          flowerClip: sp.grandma,
+          scarfColor: 0xd0b08a,
+          styleSeed: sIdx * 11 + cIdx + 2,
+          scale: 0.96,
+          castShadow: false,
+        },
+        mats
+      );
+      fig.position.set(sp.x, 0.03, sp.z);
+      fig.rotation.y = sp.ry;
+      craftersGroup.add(fig);
+      wrapCrafters.push({ group: fig, baseRy: sp.ry, phase: sIdx * 1.9 + cIdx * 1.25 });
+    });
+    wrappingPeopleGroup.add(craftersGroup);
+  });
+
+  /* ---------- 1c. Outdoor Cúng Giao Thừa Incense Altars (Đêm 30 Tết >= 17h .. Mùng 1 < 5h) ---------- */
+  const giaoThuaLocations: Array<{ x: number; z: number; ry: number; yAdd?: number }> = [
+    { x: -17.0, z: -1.6, ry: 1.48 },
+    { x: 17.4, z: -3.2, ry: -1.48 },
+    { x: -2.4, z: -8.6, ry: 0.22, yAdd: 0.08 },
+  ];
+  giaoThuaLocations.forEach((loc, idx) => {
+    const y = heightAt(loc.x, loc.z) + (loc.yAdd ?? 0);
+    const { group: altarGroup, entry } = buildGiaoThuaAltar(mats, idx * 1.7);
+    altarGroup.position.set(loc.x, y, loc.z);
+    altarGroup.rotation.y = loc.ry;
+    giaoThuaPropsGroup.add(altarGroup);
+    giaoThuaAltars.push(entry);
+
+    const worshipWrap = new THREE.Group();
+    worshipWrap.position.set(loc.x, y, loc.z);
+    worshipWrap.rotation.y = loc.ry;
+    [-0.3, 0.32].forEach((ox, wIdx) => {
+      const person = createPersonFigure(
+        {
+          robeColor: wIdx === 0 ? 0x7c1f24 : 0x2a3b56,
+          pantsColor: 0x1e1d24,
+          hat: wIdx === 0 ? 'khan-dong' : 'bun',
+          beard: wIdx === 0 && idx % 2 === 0,
+          face: wIdx === 1 ? 'grandma' : undefined,
+          scarfColor: 0xe2b866,
+          styleSeed: idx * 9 + wIdx + 5,
+          scale: 0.96,
+          castShadow: false,
+        },
+        mats
+      );
+      person.position.set(ox, 0, 1.02);
+      person.rotation.y = Math.PI; // facing the altar (-Z local)
+      worshipWrap.add(person);
+      giaoThuaWorshippers.push({ group: person, phase: idx * 1.4 + wIdx * 0.7 });
+    });
+    giaoThuaPeopleGroup.add(worshipWrap);
+  });
+
+  /* ---------- 1d. Fireworks Watching Crowds (19h Đêm 30 Tết -> 04h Sáng Mùng 1) ---------- */
+  const watcherSpots: Array<{
+    x: number;
+    z: number;
+    yAdd?: number;
+    role: 'point' | 'cheer' | 'lantern';
+    kid?: boolean;
+  }> = [
+    // Sân Đình forecourt plaza facing North sky behind Đình Làng
+    { x: -2.2, z: -5.4, role: 'point' },
+    { x: -1.1, z: -5.1, role: 'lantern' },
+    { x: -0.1, z: -5.5, role: 'cheer' },
+    { x: 1.0, z: -5.2, role: 'point' },
+    { x: 2.1, z: -5.5, role: 'lantern' },
+    { x: 0.5, z: -4.7, role: 'cheer', kid: true },
+    // Ao Sen West/South bank viewing cluster
+    { x: 7.7, z: 1.5, role: 'point' },
+    { x: 8.5, z: 2.2, role: 'lantern' },
+    { x: 9.3, z: 2.8, role: 'cheer' },
+    { x: 8.1, z: 2.8, role: 'cheer', kid: true },
+    // Brick Avenue inside Cổng Làng viewing cluster
+    { x: -1.5, z: 13.4, role: 'lantern' },
+    { x: -0.5, z: 13.9, role: 'point' },
+    { x: 0.6, z: 13.5, role: 'cheer' },
+    { x: 1.6, z: 14.0, role: 'lantern' },
+    { x: 0.1, z: 14.4, role: 'point', kid: true },
+  ];
+  const skyTargetX = 0;
+  const skyTargetZ = -34;
+  watcherSpots.forEach((ws, idx) => {
+    const y = heightAt(ws.x, ws.z) + (ws.yAdd ?? 0);
+    const scale = ws.kid ? 0.72 : 0.96;
+    const person = createPersonFigure(
+      {
+        robeColor: ws.kid ? kidCoats[idx % kidCoats.length] : winterCoats[(idx * 3 + 1) % winterCoats.length],
+        pantsColor: 0x201f26,
+        hat: ws.kid ? (idx % 2 === 0 ? 'bun' : 'twin-buns') : idx % 3 === 0 ? 'khan-dong' : idx % 3 === 1 ? 'bun' : 'non-la',
+        scarfColor: 0xdfb86e,
+        styleSeed: idx * 13 + 7,
+        scale,
+        castShadow: false,
+      },
+      mats
+    );
+    let lant: THREE.Object3D | undefined;
+    if (ws.role === 'lantern') {
+      lant = createSmallPaperLantern(mats);
+      lant.position.set(0.22, 0.56, 0.16);
+      person.add(lant);
+    }
+    const ry = Math.atan2(skyTargetX - ws.x, skyTargetZ - ws.z);
+    person.position.set(ws.x, y, ws.z);
+    person.rotation.y = ry;
+    fireworkCrowdGroup.add(person);
+    fireworkWatchers.push({
+      group: person,
+      baseY: y,
+      baseRy: ry,
+      phase: idx * 0.95,
+      role: ws.role,
+      lantern: lant,
+    });
   });
 
   /* ---------- 2. Courtyard Sweepers (Quét sân đón Tết) ---------- */
@@ -1132,35 +1556,62 @@ export function buildVillageLife(
   });
 
   function update(elapsed: number, dt: number) {
-    // Update cooking hearths (flickering flames, firelight, tender poking fire, rising steam)
-    for (let i = 0; i < hearths.length; i++) {
-      const h = hearths[i];
-      if (hearthLights.includes(h.light)) {
-        h.light.intensity = 9.2 + Math.sin(elapsed * 8.2 + h.phase) * 1.8 + Math.sin(elapsed * 13.7 + h.phase) * 0.9;
-      }
-      for (let f = 0; f < h.fireMeshes.length; f++) {
-        const fm = h.fireMeshes[f];
-        fm.scale.y = 0.85 + Math.sin(elapsed * 11 + f * 1.7 + h.phase) * 0.25;
-      }
-      h.stickPivot.rotation.x = Math.sin(elapsed * 1.8 + h.phase) * 0.18;
-      h.stickPivot.rotation.y = Math.cos(elapsed * 1.2 + h.phase) * 0.14;
-      h.tenderGroup.scale.y = 0.96 * (1 + Math.sin(elapsed * 2.1 + h.phase) * 0.015);
+    // Update cooking hearths ONLY when Luộc Bánh Chưng is active (28, 29, daytime 30 Tết)
+    if (boilingActive) {
+      for (let i = 0; i < hearths.length; i++) {
+        const h = hearths[i];
+        if (h.hasRealLight) {
+          h.light.intensity = 9.2 + Math.sin(elapsed * 8.2 + h.phase) * 1.8 + Math.sin(elapsed * 13.7 + h.phase) * 0.9;
+        }
+        for (let f = 0; f < h.fireMeshes.length; f++) {
+          const fm = h.fireMeshes[f];
+          fm.scale.y = 0.85 + Math.sin(elapsed * 11 + f * 1.7 + h.phase) * 0.25;
+        }
+        h.stickPivot.rotation.x = Math.sin(elapsed * 1.8 + h.phase) * 0.18;
+        h.stickPivot.rotation.y = Math.cos(elapsed * 1.2 + h.phase) * 0.14;
+        h.tenderGroup.scale.y = 0.96 * (1 + Math.sin(elapsed * 2.1 + h.phase) * 0.015);
 
-      const spArr = h.smokeGeo.attributes.position as THREE.BufferAttribute;
-      for (let s = 0; s < spArr.count; s++) {
-        let sy = spArr.getY(s) + dt * (0.42 + (s % 4) * 0.07);
-        if (sy > h.smokeBase.y + 2.3) sy = h.smokeBase.y;
-        const dy = sy - h.smokeBase.y;
-        const gustX = 0.08 + Math.sin(elapsed * 0.65 + h.phase) * 0.14;
-        const gustZ = Math.cos(elapsed * 0.48 + h.phase * 0.7) * 0.08;
-        spArr.setXYZ(
-          s,
-          gustX * dy + Math.sin(elapsed * 1.25 + s * 0.8 + h.phase) * (0.04 + dy * 0.08),
-          sy,
-          gustZ * dy + Math.cos(elapsed * 1.05 + s * 0.7 + h.phase) * (0.04 + dy * 0.08)
-        );
+        const spArr = h.smokeGeo.attributes.position as THREE.BufferAttribute;
+        for (let s = 0; s < spArr.count; s++) {
+          let sy = spArr.getY(s) + dt * (0.42 + (s % 4) * 0.07);
+          if (sy > h.smokeBase.y + 2.3) sy = h.smokeBase.y;
+          const dy = sy - h.smokeBase.y;
+          const gustX = 0.08 + Math.sin(elapsed * 0.65 + h.phase) * 0.14;
+          const gustZ = Math.cos(elapsed * 0.48 + h.phase * 0.7) * 0.08;
+          spArr.setXYZ(
+            s,
+            gustX * dy + Math.sin(elapsed * 1.25 + s * 0.8 + h.phase) * (0.04 + dy * 0.08),
+            sy,
+            gustZ * dy + Math.cos(elapsed * 1.05 + s * 0.7 + h.phase) * (0.04 + dy * 0.08)
+          );
+        }
+        spArr.needsUpdate = true;
       }
-      spArr.needsUpdate = true;
+    }
+
+    // Update Giao Thừa outdoor altars (flickering candles + rising fragrant incense smoke)
+    if (giaoThuaActive) {
+      for (let i = 0; i < giaoThuaAltars.length; i++) {
+        const ga = giaoThuaAltars[i];
+        for (let c = 0; c < ga.candles.length; c++) {
+          const fl = ga.candles[c];
+          const flick = 0.9 + Math.sin(elapsed * 11.4 + ga.phase + c * 2.1) * 0.14;
+          fl.scale.set(0.24 * flick, 0.28 * flick, 1);
+        }
+        const spArr = ga.smokeGeo.attributes.position as THREE.BufferAttribute;
+        for (let s = 0; s < spArr.count; s++) {
+          let sy = spArr.getY(s) + dt * (0.34 + (s % 3) * 0.05);
+          if (sy > ga.smokeBaseY + 1.45) sy = ga.smokeBaseY;
+          const dy = sy - ga.smokeBaseY;
+          spArr.setXYZ(
+            s,
+            Math.sin(elapsed * 1.3 + s * 0.9 + ga.phase) * (0.02 + dy * 0.09),
+            sy,
+            -0.06 + Math.cos(elapsed * 1.05 + s * 0.7 + ga.phase) * (0.02 + dy * 0.07)
+          );
+        }
+        spArr.needsUpdate = true;
+      }
     }
 
     const updateChickens = () => {
@@ -1357,6 +1808,68 @@ export function buildVillageLife(
       }
     }
 
+    // Day-specific NPC animations (Gói Bánh Chưng, Cúng Giao Thừa, Xem Pháo Hoa)
+    if (wrappingActive) {
+      for (let i = 0; i < wrapCrafters.length; i++) {
+        const wc = wrapCrafters[i];
+        const fold = Math.sin(elapsed * 2.5 + wc.phase);
+        wc.group.rotation.x = 0.14 + Math.max(0, fold) * 0.1;
+        wc.group.rotation.y = wc.baseRy + Math.cos(elapsed * 1.4 + wc.phase) * 0.12;
+        const limbs = wc.group.userData.limbs as { armL: THREE.Group | null; armR: THREE.Group | null } | undefined;
+        if (limbs) {
+          if (limbs.armL) limbs.armL.rotation.x = -0.92 + fold * 0.24;
+          if (limbs.armR) limbs.armR.rotation.x = -0.92 - fold * 0.24;
+        }
+      }
+    }
+
+    if (giaoThuaActive) {
+      for (let i = 0; i < giaoThuaWorshippers.length; i++) {
+        const gw = giaoThuaWorshippers[i];
+        const bowCycle = Math.max(0, Math.sin(elapsed * 1.35 + gw.phase));
+        gw.group.rotation.x = 0.05 + bowCycle * 0.28;
+        const limbs = gw.group.userData.limbs as { armL: THREE.Group | null; armR: THREE.Group | null } | undefined;
+        if (limbs) {
+          if (limbs.armL) {
+            limbs.armL.rotation.x = -1.25 - bowCycle * 0.18;
+            limbs.armL.rotation.z = -0.22;
+          }
+          if (limbs.armR) {
+            limbs.armR.rotation.x = -1.25 - bowCycle * 0.18;
+            limbs.armR.rotation.z = 0.22;
+          }
+        }
+      }
+    }
+
+    if (watchingFireworksActive) {
+      for (let i = 0; i < fireworkWatchers.length; i++) {
+        const fw = fireworkWatchers[i];
+        const cheer = Math.sin(elapsed * 3.8 + fw.phase);
+        fw.group.position.y = fw.baseY + (fw.role === 'cheer' ? Math.max(0, cheer) * 0.045 : 0);
+        fw.group.rotation.y = fw.baseRy + Math.sin(elapsed * 0.9 + fw.phase) * 0.16;
+        fw.group.rotation.x = -0.15 - Math.abs(Math.sin(elapsed * 1.1 + fw.phase)) * 0.06;
+        const limbs = fw.group.userData.limbs as { armL: THREE.Group | null; armR: THREE.Group | null } | undefined;
+        if (limbs) {
+          if (fw.role === 'point') {
+            if (limbs.armR) {
+              limbs.armR.rotation.x = -2.05 + Math.sin(elapsed * 2.4 + fw.phase) * 0.18;
+              limbs.armR.rotation.z = -0.14;
+            }
+            if (limbs.armL) limbs.armL.rotation.x = -0.35 + cheer * 0.1;
+          } else if (fw.role === 'cheer') {
+            if (limbs.armL) limbs.armL.rotation.x = -1.65 + cheer * 0.35;
+            if (limbs.armR) limbs.armR.rotation.x = -1.65 - cheer * 0.35;
+          } else if (limbs.armR) {
+            limbs.armR.rotation.x = -0.82 + Math.sin(elapsed * 2.2 + fw.phase) * 0.12;
+          }
+        }
+        if (fw.lantern) {
+          fw.lantern.rotation.z = Math.sin(elapsed * 3.1 + fw.phase) * 0.14;
+        }
+      }
+    }
+
     // Free-roaming pecking chickens with start-stop state machine
     updateChickens();
   }
@@ -1365,8 +1878,43 @@ export function buildVillageLife(
     peopleGroup.visible = visible;
   }
 
+  function setActivities(activities: VillageActivityState) {
+    wrappingActive = activities.wrappingBanhChung;
+    boilingActive = activities.boilingBanhChung;
+    giaoThuaActive = activities.giaoThuaOffering;
+    watchingFireworksActive = activities.watchingFireworks;
+
+    wrappingPropsGroup.visible = wrappingActive;
+    wrappingPeopleGroup.visible = wrappingActive;
+    giaoThuaPropsGroup.visible = giaoThuaActive;
+    giaoThuaPeopleGroup.visible = giaoThuaActive;
+    fireworkCrowdGroup.visible = watchingFireworksActive;
+
+    for (let i = 0; i < hearths.length; i++) {
+      const h = hearths[i];
+      h.hearthGroup.visible = boilingActive;
+      h.tenderWrap.visible = boilingActive;
+      if (!boilingActive && h.hasRealLight) {
+        h.light.intensity = 0;
+      }
+    }
+  }
+
+  // Default initial activities match 27 Tết 16:00 (wrapping & Giao Thừa hidden until active days)
+  setActivities({
+    dayId: '27-tet',
+    hour: 16,
+    wrappingBanhChung: false,
+    boilingBanhChung: false,
+    giaoThuaOffering: false,
+    watchingFireworks: false,
+    fireworksAllowed: false,
+    activityLabels: ['Dọn sân, sắm hoa đón Tết'],
+  });
+
   function dispose() {
     hearths.forEach((h) => h.smokeGeo.dispose());
+    giaoThuaAltars.forEach((ga) => ga.smokeGeo.dispose());
   }
 
   return {
@@ -1375,6 +1923,7 @@ export function buildVillageLife(
     hearthLights,
     update,
     setPeopleVisible,
+    setActivities,
     dispose,
   };
 }

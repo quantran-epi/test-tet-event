@@ -9,6 +9,7 @@ import {
   buildLixiSpots,
   type LightingMood,
 } from './layout';
+import type { VillageActivityState } from './gameplay';
 import { createTetMaterials } from './materials';
 import {
   buildArecaPalm,
@@ -84,6 +85,7 @@ export interface TetSceneHandle {
   setFireflyGuideEnabled: (enabled: boolean) => void;
   setMood: (mood: LightingMood) => void;
   setFireworks: (enabled: boolean) => void;
+  setVillageActivities: (activities: VillageActivityState) => void;
   setCrowdVisible: (visible: boolean) => void;
   setLixiHidden: (index: number, hidden: boolean) => void;
   resetAllLixi: () => void;
@@ -1697,8 +1699,9 @@ export function mountTetMarketScene(
     skyLanterns.push({ mesh: sl, baseX: bx, baseZ: bz, speed: 0.35 + Math.random() * 0.25, phase: Math.random() * Math.PI * 2 });
   }
 
-  // 4. Distant New Year Fireworks behind Đình Làng
+  // 4. Distant New Year Fireworks behind Đình Làng (ONLY active 19h Đêm 30 -> 04h Mùng 1)
   let fireworksEnabled = true;
+  let fireworksWindowOpen = false;
   let celebrationTimer = 0;
   const fwCount = 3;
   interface FireworkBurst {
@@ -1712,7 +1715,7 @@ export function mountTetMarketScene(
   }
   const fwColors = [0xffcf5e, 0xff627a, 0x7ae2ff, 0xffa04a];
   const fwBursts: FireworkBurst[] = [];
-  const spPerBurst = 56;
+  const spPerBurst = 64;
 
   for (let b = 0; b < fwCount; b++) {
     const pos = new Float32Array(spPerBurst * 3);
@@ -1722,7 +1725,7 @@ export function mountTetMarketScene(
     const mat = new THREE.PointsMaterial({
       map: mats.softDotTex,
       color: fwColors[b % fwColors.length],
-      size: 1.15,
+      size: 1.65,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -1730,20 +1733,21 @@ export function mountTetMarketScene(
       fog: false,
     });
     const pts = new THREE.Points(geo, mat);
+    pts.visible = false;
     scene.add(pts);
     fwBursts.push({
       points: pts,
       vel,
-      origin: new THREE.Vector3((b - 1) * 11.5 + 2.5, 15.2 + (b % 2) * 2.2, -34),
+      origin: new THREE.Vector3((b - 1) * 8.5, 11.8 + (b % 2) * 1.4, -30),
       age: 99,
-      life: 2.4,
+      life: 2.5,
       color: new THREE.Color(fwColors[b % fwColors.length]),
-      delay: b * 1.1,
+      delay: b * 0.6,
     });
   }
 
   function resetFirework(fw: FireworkBurst, idx: number) {
-    fw.origin.set((idx - 1) * 10.5 + 3.0 + (Math.random() - 0.5) * 3.0, 14.5 + Math.random() * 2.6, -34 - Math.random() * 6);
+    fw.origin.set((idx - 1) * 8.5 + (Math.random() - 0.5) * 2.4, 11.4 + (idx % 2) * 1.3 + Math.random() * 1.1, -30 - Math.random() * 4);
     fw.age = 0;
     const pos = fw.points.geometry.attributes.position as THREE.BufferAttribute;
     const col = fwColors[Math.floor(Math.random() * fwColors.length)];
@@ -1753,7 +1757,7 @@ export function mountTetMarketScene(
       const v = Math.random();
       const theta = 2 * Math.PI * u;
       const phi = Math.acos(2 * v - 1);
-      const spd = 2.6 + Math.random() * 3.8;
+      const spd = 2.4 + Math.random() * 3.4;
       fw.vel[i * 3] = Math.sin(phi) * Math.cos(theta) * spd;
       fw.vel[i * 3 + 1] = Math.cos(phi) * spd;
       fw.vel[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * spd;
@@ -1763,10 +1767,31 @@ export function mountTetMarketScene(
   }
 
   function triggerCelebrationFireworks() {
+    if (!fireworksWindowOpen) return;
     celebrationTimer = 4.6;
     for (let b = 0; b < fwBursts.length; b++) {
       resetFirework(fwBursts[b], b);
       fwBursts[b].delay = b * 0.28;
+    }
+  }
+
+  function setVillageActivities(activities: VillageActivityState) {
+    const wasOpen = fireworksWindowOpen;
+    fireworksWindowOpen = activities.fireworksAllowed;
+    villageLife.setActivities(activities);
+    if (!fireworksWindowOpen) {
+      celebrationTimer = 0;
+      for (let b = 0; b < fwBursts.length; b++) {
+        fwBursts[b].points.visible = false;
+      }
+    } else if (!wasOpen && fireworksEnabled) {
+      for (let b = 0; b < fwBursts.length; b++) {
+        resetFirework(fwBursts[b], b);
+        fwBursts[b].delay = b * 0.25;
+      }
+      fwBursts[0].age = 0.55;
+      fwBursts[0].delay = 0;
+      fwBursts[1].age = 0.25;
     }
   }
 
@@ -2034,10 +2059,6 @@ export function mountTetMarketScene(
   let disposed = false;
   let lastTime = performance.now();
   let elapsed = 0;
-
-  // Trigger initial firework cleanly on the right side of Đình Làng so the moon shines pure
-  resetFirework(fwBursts[0], 2);
-  fwBursts[0].age = 0.35;
 
   function afterDraw(cb: () => void) {
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -2480,9 +2501,9 @@ export function mountTetMarketScene(
       s.mesh.position.x = s.baseX + Math.sin(elapsed * 0.35 + s.phase) * 1.6;
     }
 
-    // Fireworks update (active on Night mood OR during celebration bursts at Đình Làng)
+    // Fireworks update (strictly gated to 19:00 Đêm 30 Tết -> 04:00 Mùng 1 window)
     if (celebrationTimer > 0) celebrationTimer = Math.max(0, celebrationTimer - dt);
-    const fwActive = (fireworksEnabled && currentMood === 'night') || celebrationTimer > 0;
+    const fwActive = fireworksWindowOpen && (fireworksEnabled || celebrationTimer > 0);
     for (let b = 0; b < fwBursts.length; b++) {
       const fw = fwBursts[b];
       fw.points.visible = fwActive;
@@ -2635,6 +2656,7 @@ export function mountTetMarketScene(
     setFireworks: (enabled: boolean) => {
       fireworksEnabled = enabled;
     },
+    setVillageActivities,
     setCrowdVisible: (visible: boolean) => {
       crowdGroup.visible = visible;
       villageLife.setPeopleVisible(visible);

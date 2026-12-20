@@ -11,8 +11,184 @@ function seededRand(seed: number): () => number {
 }
 
 /**
- * Generates a curved Vietnamese hip-and-gable roof with gentle concave sag
- * and upturned flying corners (mái cong đầu đao).
+ * Exact height profile for a curved Vietnamese hip-and-gable roof (mái cong đầu đao).
+ */
+export function sampleCurvedRoofHeight(
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  rise: number,
+  cornerLift = 0.28
+): number {
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  const nx = Math.min(1, Math.max(0, Math.abs(x) / hw));
+  const nz = Math.min(1, Math.max(0, Math.abs(z) / hd));
+  const slope = Math.pow(Math.max(0, 1 - nz), 1.38);
+  let y = slope * rise;
+  const endCurve = Math.pow(nx, 2.2) * (cornerLift * 0.45);
+  y += endCurve * (1 - nz * 0.45);
+  const cornerFactor = Math.pow(nx, 2.1) * Math.pow(nz, 1.8);
+  y += cornerFactor * cornerLift;
+  const hipX = nx > 0.72 ? (nx - 0.72) / 0.28 : 0;
+  y -= hipX * hipX * rise * 0.14 * (1 - nz);
+  return Number.isFinite(y) ? y : 0;
+}
+
+/**
+ * Exact height profile for a pitched Vietnamese gable roof (mái hai dốc đầu hồi).
+ */
+export function sampleGableRoofHeight(
+  _x: number,
+  z: number,
+  _w: number,
+  d: number,
+  rise: number,
+  sag = 0.08
+): number {
+  const hd = d * 0.5;
+  const nz = Math.min(1, Math.max(0, Math.abs(z) / hd));
+  const y = (1 - nz) * rise - Math.sin(nz * Math.PI) * sag;
+  return Number.isFinite(y) ? y : 0;
+}
+
+/**
+ * Turns a single-surface displaced PlaneGeometry roof into a closed volumetric 3D slab
+ * with top tile/thatch face, solid underside, and stitched perimeter edge rims.
+ */
+function thickenRoofGeometry(
+  topGeom: THREE.BufferGeometry,
+  segX: number,
+  segZ: number,
+  thickness = 0.07
+): THREE.BufferGeometry {
+  if (thickness <= 0.001) return topGeom;
+
+  const posAttr = topGeom.attributes.position as THREE.BufferAttribute;
+  const normAttr = topGeom.attributes.normal as THREE.BufferAttribute;
+  const uvAttr = topGeom.attributes.uv as THREE.BufferAttribute;
+  const idxAttr = topGeom.index;
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+
+  const getPos = (i: number) => [posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)] as const;
+  const getNorm = (i: number) => [normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i)] as const;
+  const getUv = (i: number) => [uvAttr.getX(i), uvAttr.getY(i)] as const;
+
+  const pushVert = (p: readonly [number, number, number], n: readonly [number, number, number], uv: readonly [number, number]) => {
+    positions.push(p[0], p[1], p[2]);
+    normals.push(n[0], n[1], n[2]);
+    uvs.push(uv[0], uv[1]);
+  };
+
+  // Top & Bottom faces from topGeom's triangles
+  const triCount = idxAttr ? idxAttr.count : posAttr.count;
+  for (let t = 0; t < triCount; t += 3) {
+    const i0 = idxAttr ? idxAttr.getX(t) : t;
+    const i1 = idxAttr ? idxAttr.getX(t + 1) : t + 1;
+    const i2 = idxAttr ? idxAttr.getX(t + 2) : t + 2;
+
+    const p0 = getPos(i0);
+    const p1 = getPos(i1);
+    const p2 = getPos(i2);
+    const n0 = getNorm(i0);
+    const n1 = getNorm(i1);
+    const n2 = getNorm(i2);
+    const u0 = getUv(i0);
+    const u1 = getUv(i1);
+    const u2 = getUv(i2);
+
+    // Top triangle
+    pushVert(p0, n0, u0);
+    pushVert(p1, n1, u1);
+    pushVert(p2, n2, u2);
+
+    // Bottom triangle (shifted down by thickness, flipped normal & reversed winding)
+    pushVert([p0[0], p0[1] - thickness, p0[2]], [-n0[0], -n0[1], -n0[2]], u0);
+    pushVert([p2[0], p2[1] - thickness, p2[2]], [-n2[0], -n2[1], -n2[2]], u2);
+    pushVert([p1[0], p1[1] - thickness, p1[2]], [-n1[0], -n1[1], -n1[2]], u1);
+  }
+
+  // Stitch the 4 perimeter edge rims with guaranteed outward-facing normals
+  const cols = segX + 1;
+  const pushRimSegment = (iA: number, iB: number) => {
+    const pA = getPos(iA);
+    const pB = getPos(iB);
+    const uA = getUv(iA);
+    const uB = getUv(iB);
+    const bA: [number, number, number] = [pA[0], pA[1] - thickness, pA[2]];
+    const bB: [number, number, number] = [pB[0], pB[1] - thickness, pB[2]];
+
+    const dx = pB[0] - pA[0];
+    const dy = pB[1] - pA[1];
+    const dz = pB[2] - pA[2];
+    // (pB - pA) x (bA - pA) where (bA - pA) = (0, -thickness, 0)
+    let nx = dz * thickness;
+    let nz = -dx * thickness;
+    const ny = 0;
+    const cx = (pA[0] + pB[0]) * 0.5;
+    const cz = (pA[2] + pB[2]) * 0.5;
+    const dotOut = nx * cx + nz * cz;
+    const flip = dotOut < 0;
+    if (flip) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const len = Math.hypot(nx, ny, nz) || 1;
+    const n: [number, number, number] = [nx / len, 0, nz / len];
+    // Ensure edge thickness matches normal correctly using actual quad cross
+    const t0 = flip ? pB : pA;
+    const t1 = flip ? pA : pB;
+    const b0 = flip ? bB : bA;
+    const b1 = flip ? bA : bB;
+    const uv0 = flip ? uB : uA;
+    const uv1 = flip ? uA : uB;
+
+    // Cross check: (b0 - t0) x (t1 - t0) = (0, -thickness, 0) x (dx', dy', dz')
+    const qdx = t1[0] - t0[0];
+    const qdz = t1[2] - t0[2];
+    const cOut = (-thickness * qdz) * cx + (thickness * qdx) * cz;
+    if (cOut >= 0) {
+      pushVert(t0, n, uv0);
+      pushVert(b0, n, uv0);
+      pushVert(b1, n, uv1);
+      pushVert(t0, n, uv0);
+      pushVert(b1, n, uv1);
+      pushVert(t1, n, uv1);
+    } else {
+      pushVert(t0, n, uv0);
+      pushVert(b1, n, uv1);
+      pushVert(b0, n, uv0);
+      pushVert(t0, n, uv0);
+      pushVert(t1, n, uv1);
+      pushVert(b1, n, uv1);
+    }
+    void dy;
+  };
+
+  for (let ix = 0; ix < segX; ix++) {
+    pushRimSegment(ix, ix + 1); // z boundary 0
+    pushRimSegment(segZ * cols + ix, segZ * cols + ix + 1); // z boundary segZ
+  }
+  for (let iz = 0; iz < segZ; iz++) {
+    pushRimSegment(iz * cols, (iz + 1) * cols); // x boundary 0
+    pushRimSegment(iz * cols + segX, (iz + 1) * cols + segX); // x boundary segX
+  }
+
+  topGeom.dispose();
+  const solid = new THREE.BufferGeometry();
+  solid.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  solid.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  solid.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return solid;
+}
+
+/**
+ * Generates a curved Vietnamese hip-and-gable roof with gentle concave sag,
+ * upturned flying corners (mái cong đầu đao), and solid volumetric slab thickness.
  */
 export function createCurvedRoofGeometry(
   w: number,
@@ -20,39 +196,22 @@ export function createCurvedRoofGeometry(
   rise: number,
   cornerLift = 0.28,
   segX = 18,
-  segZ = 10
+  segZ = 10,
+  thickness = 0.068
 ): THREE.BufferGeometry {
   const geom = new THREE.PlaneGeometry(w, d, segX, segZ);
   geom.rotateX(-Math.PI / 2);
   const pos = geom.attributes.position as THREE.BufferAttribute;
-  const hw = w * 0.5;
-  const hd = d * 0.5;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const nx = Math.min(1, Math.max(0, Math.abs(x) / hw)); // 0 center -> 1 side
-    const nz = Math.min(1, Math.max(0, Math.abs(z) / hd)); // 0 ridge -> 1 eave
-    // traditional concave slope
-    const slope = Math.pow(Math.max(0, 1 - nz), 1.38);
-    let y = slope * rise;
-    // gentle ridge dip & rising ends
-    const endCurve = Math.pow(nx, 2.2) * (cornerLift * 0.45);
-    y += endCurve * (1 - nz * 0.45);
-    // dramatic upturned corner eaves (đầu đao)
-    const cornerFactor = Math.pow(nx, 2.1) * Math.pow(nz, 1.8);
-    y += cornerFactor * cornerLift;
-    // subtle hip bevel on sides
-    const hipX = nx > 0.72 ? (nx - 0.72) / 0.28 : 0;
-    y -= hipX * hipX * rise * 0.14 * (1 - nz);
-    pos.setY(i, Number.isFinite(y) ? y : 0);
+    pos.setY(i, sampleCurvedRoofHeight(pos.getX(i), pos.getZ(i), w, d, rise, cornerLift));
   }
   geom.computeVertexNormals();
-  return geom;
+  return thickenRoofGeometry(geom, segX, segZ, thickness);
 }
 
 /**
  * Generates a pitched Vietnamese gable roof (mái tranh / mái ngói hai dốc đầu hồi)
- * for rustic cottages and exposed-brick homes, giving strong silhouette contrast against curved hip roofs.
+ * with solid volumetric slab thickness so roof edges never look paper-thin.
  */
 export function createGableRoofGeometry(
   w: number,
@@ -60,34 +219,197 @@ export function createGableRoofGeometry(
   rise: number,
   sag = 0.08,
   segX = 8,
-  segZ = 6
+  segZ = 6,
+  thickness = 0.072
 ): THREE.BufferGeometry {
   const geom = new THREE.PlaneGeometry(w, d, segX, segZ);
   geom.rotateX(-Math.PI / 2);
   const pos = geom.attributes.position as THREE.BufferAttribute;
-  const hd = d * 0.5;
   for (let i = 0; i < pos.count; i++) {
-    const z = pos.getZ(i);
-    const nz = Math.min(1, Math.max(0, Math.abs(z) / hd));
-    const y = (1 - nz) * rise - Math.sin(nz * Math.PI) * sag;
-    pos.setY(i, Number.isFinite(y) ? y : 0);
+    pos.setY(i, sampleGableRoofHeight(pos.getX(i), pos.getZ(i), w, d, rise, sag));
   }
   geom.computeVertexNormals();
-  return geom;
+  return thickenRoofGeometry(geom, segX, segZ, thickness);
 }
 
 /**
- * Builds a triangular gable end wall mesh to seal pitched roofs cleanly.
+ * Builds a watertight 4-walled attic & gable end crown that seals the space between
+ * a building's rectangular walls and the exact underside of a curved or gable roof.
+ * Eliminates every open gable triangle and above-eave horizontal gap from any angle.
  */
-function createGableEndMesh(depth: number, rise: number, mat: THREE.Material, side: -1 | 1 = 1): THREE.Mesh {
-  const shape = new THREE.Shape();
-  shape.moveTo(-depth * 0.5, 0);
-  shape.lineTo(depth * 0.5, 0);
-  shape.lineTo(0, rise);
-  shape.closePath();
-  const geo = new THREE.ShapeGeometry(shape);
-  geo.rotateY(side === 1 ? Math.PI / 2 : -Math.PI / 2);
-  return new THREE.Mesh(geo, mat);
+function createSealedAtticGeometry(opts: {
+  wallW: number;
+  wallD: number;
+  roofW: number;
+  roofD: number;
+  rise: number;
+  cornerLift?: number;
+  isGable?: boolean;
+  sag?: number;
+  roofZOffset?: number;
+  bottomY?: number;
+  closeBottom?: boolean;
+}): THREE.BufferGeometry {
+  const {
+    wallW,
+    wallD,
+    roofW,
+    roofD,
+    rise,
+    cornerLift = 0.28,
+    isGable = false,
+    sag = 0.08,
+    roofZOffset = 0,
+    bottomY = -0.14,
+    closeBottom = false,
+  } = opts;
+
+  const hW = wallW * 0.5;
+  const hD = wallD * 0.5;
+  const segX = 8;
+  const segZ = 8; // even segment count samples exact ridge z=0
+
+  const evalRoofTop = (x: number, z: number): number => {
+    const rz = z - roofZOffset;
+    const raw = isGable
+      ? sampleGableRoofHeight(x, rz, roofW, roofD, rise, sag)
+      : sampleCurvedRoofHeight(x, rz, roofW, roofD, rise, cornerLift);
+    return Math.max(bottomY + 0.02, raw - 0.015);
+  };
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+
+  const pushTri = (
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    uv0: [number, number],
+    uv1: [number, number],
+    uv2: [number, number],
+    n: [number, number, number]
+  ) => {
+    positions.push(...p0, ...p1, ...p2);
+    normals.push(...n, ...n, ...n);
+    uvs.push(...uv0, ...uv1, ...uv2);
+  };
+
+  // Front (+Z) and Back (-Z) eave closure strips
+  for (let ix = 0; ix < segX; ix++) {
+    const x0 = -hW + (ix / segX) * wallW;
+    const x1 = -hW + ((ix + 1) / segX) * wallW;
+    const u0 = x0 * 0.35 + 0.5;
+    const u1 = x1 * 0.35 + 0.5;
+
+    // Front (+Z)
+    const fY0 = evalRoofTop(x0, hD);
+    const fY1 = evalRoofTop(x1, hD);
+    pushTri(
+      [x0, bottomY, hD],
+      [x1, bottomY, hD],
+      [x1, fY1, hD],
+      [u0, 0],
+      [u1, 0],
+      [u1, (fY1 - bottomY) * 0.45],
+      [0, 0, 1]
+    );
+    pushTri(
+      [x0, bottomY, hD],
+      [x1, fY1, hD],
+      [x0, fY0, hD],
+      [u0, 0],
+      [u1, (fY1 - bottomY) * 0.45],
+      [u0, (fY0 - bottomY) * 0.45],
+      [0, 0, 1]
+    );
+
+    // Back (-Z)
+    const bY0 = evalRoofTop(x0, -hD);
+    const bY1 = evalRoofTop(x1, -hD);
+    pushTri(
+      [x0, bottomY, -hD],
+      [x1, bY1, -hD],
+      [x1, bottomY, -hD],
+      [u0, 0],
+      [u1, (bY1 - bottomY) * 0.45],
+      [u1, 0],
+      [0, 0, -1]
+    );
+    pushTri(
+      [x0, bottomY, -hD],
+      [x0, bY0, -hD],
+      [x1, bY1, -hD],
+      [u0, 0],
+      [u0, (bY0 - bottomY) * 0.45],
+      [u1, (bY1 - bottomY) * 0.45],
+      [0, 0, -1]
+    );
+  }
+
+  // Right (+X) and Left (-X) gable end walls (đầu hồi kín tới tận nóc)
+  for (let iz = 0; iz < segZ; iz++) {
+    const z0 = -hD + (iz / segZ) * wallD;
+    const z1 = -hD + ((iz + 1) / segZ) * wallD;
+    const u0 = z0 * 0.35 + 0.5;
+    const u1 = z1 * 0.35 + 0.5;
+
+    // Right (+X)
+    const rY0 = evalRoofTop(hW, z0);
+    const rY1 = evalRoofTop(hW, z1);
+    pushTri(
+      [hW, bottomY, z1],
+      [hW, bottomY, z0],
+      [hW, rY0, z0],
+      [u1, 0],
+      [u0, 0],
+      [u0, (rY0 - bottomY) * 0.45],
+      [1, 0, 0]
+    );
+    pushTri(
+      [hW, bottomY, z1],
+      [hW, rY0, z0],
+      [hW, rY1, z1],
+      [u1, 0],
+      [u0, (rY0 - bottomY) * 0.45],
+      [u1, (rY1 - bottomY) * 0.45],
+      [1, 0, 0]
+    );
+
+    // Left (-X)
+    const lY0 = evalRoofTop(-hW, z0);
+    const lY1 = evalRoofTop(-hW, z1);
+    pushTri(
+      [-hW, bottomY, z0],
+      [-hW, bottomY, z1],
+      [-hW, lY1, z1],
+      [u0, 0],
+      [u1, 0],
+      [u1, (lY1 - bottomY) * 0.45],
+      [-1, 0, 0]
+    );
+    pushTri(
+      [-hW, bottomY, z0],
+      [-hW, lY1, z1],
+      [-hW, lY0, z0],
+      [u0, 0],
+      [u1, (lY1 - bottomY) * 0.45],
+      [u0, (lY0 - bottomY) * 0.45],
+      [-1, 0, 0]
+    );
+  }
+
+  // Optional bottom ceiling soffit for open colonnades like Đình Làng
+  if (closeBottom) {
+    pushTri([-hW, bottomY, -hD], [hW, bottomY, -hD], [hW, bottomY, hD], [0, 0], [1, 0], [1, 1], [0, -1, 0]);
+    pushTri([-hW, bottomY, -hD], [hW, bottomY, hD], [-hW, bottomY, hD], [0, 0], [1, 1], [0, 1], [0, -1, 0]);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  return geo;
 }
 
 /**
@@ -543,11 +865,30 @@ export function buildDinhLang(mats: TetMaterials): THREE.Group {
   });
 
   // ONE massive, wide, sweeping mossy fish-scale tile roof (dominating ~60% of Đình silhouette!)
-  const mainRoof = new THREE.Mesh(createCurvedRoofGeometry(13.4, 8.2, 3.35, 0.68, 26, 14), mats.tileRoofMoss);
+  const mainRoof = new THREE.Mesh(createCurvedRoofGeometry(13.4, 8.2, 3.35, 0.68, 26, 14, 0.11), mats.tileRoofMoss);
   mainRoof.position.set(0, 2.82, 0.15);
   mainRoof.castShadow = true;
   mainRoof.receiveShadow = true;
   g.add(mainRoof);
+
+  // Seal Đình Làng gable end walls (tường hồi bít đốc) & ceiling soffit above beam level
+  const dinhAttic = new THREE.Mesh(
+    createSealedAtticGeometry({
+      wallW: 10.48,
+      wallD: 4.82,
+      roofW: 13.4,
+      roofD: 8.2,
+      rise: 3.35,
+      cornerLift: 0.68,
+      roofZOffset: 0.22,
+      bottomY: 0.12,
+      closeBottom: true,
+    }),
+    mats.wallWhitewash
+  );
+  dinhAttic.position.set(0, 2.82, -0.07);
+  dinhAttic.castShadow = true;
+  g.add(dinhAttic);
   addRoofRidges(g, 13.4, 8.2, 3.35, 0.68, 2.82, mats, true);
 
   // Traditional stone ridge moon medallion (mặt nguyệt) centered on roof peak
@@ -635,23 +976,33 @@ export function buildVillageGate(mats: TetMaterials): THREE.Group {
   signBack.rotation.y = Math.PI;
   g.add(signFront, signBack);
 
-  // Lower curved mossy tile skirt eaves overhanging the piers
-  const lowerRoof = new THREE.Mesh(createCurvedRoofGeometry(5.1, 2.35, 0.92, 0.34, 16, 8), mats.tileRoofMoss);
+  // Lower curved mossy tile skirt eaves overhanging the piers (sealed completely)
+  const lowerRoof = new THREE.Mesh(createCurvedRoofGeometry(5.1, 2.35, 0.92, 0.34, 16, 8, 0.08), mats.tileRoofMoss);
   lowerRoof.position.set(0, 3.22, 0);
   lowerRoof.castShadow = true;
   lowerRoof.receiveShadow = true;
-  g.add(lowerRoof);
+  const lowerAttic = new THREE.Mesh(
+    createSealedAtticGeometry({ wallW: 4.38, wallD: 1.02, roofW: 5.1, roofD: 2.35, rise: 0.92, cornerLift: 0.34, bottomY: -0.06 }),
+    mats.wallWhitewash
+  );
+  lowerAttic.position.set(0, 3.22, 0);
+  g.add(lowerRoof, lowerAttic);
 
   // Upper ancient gatehouse neck (cổng hai tầng mái như Cổng Mông Phụ)
   const upperBox = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 1.3), mats.wallWhitewash);
   upperBox.position.set(0, 4.08, 0);
   g.add(upperBox);
 
-  // Upper sweeping curved mossy roof
-  const upperRoof = new THREE.Mesh(createCurvedRoofGeometry(3.85, 2.15, 1.15, 0.38, 16, 8), mats.tileRoofMoss);
+  // Upper sweeping curved mossy roof (sealed completely)
+  const upperRoof = new THREE.Mesh(createCurvedRoofGeometry(3.85, 2.15, 1.15, 0.38, 16, 8, 0.08), mats.tileRoofMoss);
   upperRoof.position.set(0, 4.38, 0);
   upperRoof.castShadow = true;
-  g.add(upperRoof);
+  const upperAttic = new THREE.Mesh(
+    createSealedAtticGeometry({ wallW: 2.78, wallD: 1.28, roofW: 3.85, roofD: 2.15, rise: 1.15, cornerLift: 0.38, bottomY: -0.08 }),
+    mats.wallWhitewash
+  );
+  upperAttic.position.set(0, 4.38, 0);
+  g.add(upperRoof, upperAttic);
   addRoofRidges(g, 3.85, 2.15, 1.15, 0.38, 4.38, mats);
 
   // Twin muted red lanterns hanging softly flanking the arched doorway
@@ -816,10 +1167,24 @@ export function buildVillageHouse(
   const roofD = depth + (isThatch ? 1.65 : variant === 'ba-gian-tile' ? 1.85 : 1.15);
 
   if (variant === 'nha-hai-tang') {
-    // Ground floor eaves overhang skirt
-    const skirt = new THREE.Mesh(createCurvedRoofGeometry(width + 1.2, depth + 1.25, 0.55, 0.16, 12, 6), roofMat);
+    // Ground floor eaves overhang skirt + sealed lower attic wall
+    const skirt = new THREE.Mesh(createCurvedRoofGeometry(width + 1.2, depth + 1.25, 0.55, 0.16, 12, 6, 0.065), roofMat);
     skirt.position.set(0, roofY, 0.15);
-    g.add(skirt);
+    const lowerAttic = new THREE.Mesh(
+      createSealedAtticGeometry({
+        wallW: width - 0.01,
+        wallD: depth - 0.01,
+        roofW: width + 1.2,
+        roofD: depth + 1.25,
+        rise: 0.55,
+        cornerLift: 0.16,
+        roofZOffset: 0.15,
+        bottomY: -0.14,
+      }),
+      wallMat
+    );
+    lowerAttic.position.set(0, roofY, 0);
+    g.add(skirt, lowerAttic);
 
     // Second story timber loft & front balcony
     const upperW = width * 0.92;
@@ -851,11 +1216,26 @@ export function buildVillageHouse(
       g.add(uWin);
     });
 
-    // Upper curved roof
-    const topRoof = new THREE.Mesh(createCurvedRoofGeometry(upperW + 1.1, upperD + 1.45, 1.32, 0.28, 14, 8), roofMat);
+    // Upper curved roof + sealed timber attic crown
+    const topRoof = new THREE.Mesh(createCurvedRoofGeometry(upperW + 1.1, upperD + 1.45, 1.32, 0.28, 14, 8, 0.075), roofMat);
     topRoof.position.set(0, upperY + upperH - 0.06, 0);
     topRoof.castShadow = true;
-    g.add(topRoof);
+    const upperAttic = new THREE.Mesh(
+      createSealedAtticGeometry({
+        wallW: upperW - 0.01,
+        wallD: upperD - 0.01,
+        roofW: upperW + 1.1,
+        roofD: upperD + 1.45,
+        rise: 1.32,
+        cornerLift: 0.28,
+        roofZOffset: 0.15,
+        bottomY: -0.14,
+      }),
+      mats.woodWarm
+    );
+    upperAttic.position.set(0, upperY + upperH - 0.06, -0.15);
+    upperAttic.castShadow = true;
+    g.add(topRoof, upperAttic);
     addRoofRidges(g, upperW + 1.1, upperD + 1.45, 1.32, 0.28, upperY + upperH - 0.06, mats);
 
     // Twin hanging gold lanterns on the upper eaves
@@ -865,25 +1245,36 @@ export function buildVillageHouse(
       g.add(l);
     });
   } else if (isGable) {
-    // Gabled roof with sealed triangular end walls & stepped brick/timber trim
-    const roof = new THREE.Mesh(createGableRoofGeometry(roofW, roofD, roofRise, isThatch ? 0.14 : 0.06, 10, 6), roofMat);
+    // Gabled roof with sealed full-height attic + triangular end walls & brick/timber trim
+    const roofSag = isThatch ? 0.14 : 0.06;
+    const roof = new THREE.Mesh(createGableRoofGeometry(roofW, roofD, roofRise, roofSag, 10, 6, 0.075), roofMat);
     roof.position.y = roofY;
     roof.castShadow = true;
-    g.add(roof);
+    const attic = new THREE.Mesh(
+      createSealedAtticGeometry({
+        wallW: width - 0.01,
+        wallD: depth - 0.01,
+        roofW,
+        roofD,
+        rise: roofRise,
+        isGable: true,
+        sag: roofSag,
+        bottomY: -0.14,
+      }),
+      wallMat
+    );
+    attic.position.y = roofY;
+    attic.castShadow = true;
+    g.add(roof, attic);
 
-    // Gable end triangles
-    [-1, 1].forEach((sx) => {
-      const tri = createGableEndMesh(depth + 0.04, roofRise * 0.88, wallMat, sx as -1 | 1);
-      tri.position.set(sx * (width * 0.5 + 0.01), roofY + 0.04, 0);
-      g.add(tri);
-
-      // Stepped brick parapet cap (đầu hồi tam cấp) on terracotta houses
-      if (variant === 'nha-gach-tran') {
+    // Stepped brick parapet cap (đầu hồi tam cấp) on terracotta houses
+    if (variant === 'nha-gach-tran') {
+      [-1, 1].forEach((sx) => {
         const barge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, roofD * 0.96), mats.plasterTrim);
         barge.position.set(sx * (width * 0.5 + 0.06), roofY + 0.35, 0);
         g.add(barge);
-      }
-    });
+      });
+    }
 
     // Ridge pole (bờ nóc)
     const ridge = new THREE.Mesh(
@@ -909,17 +1300,34 @@ export function buildVillageHouse(
     l.position.set(0, roofY - 0.28, depth / 2 + 0.52);
     g.add(l);
   } else {
-    // Curved yin-yang tile roof (ba-gian-tile, nha-chu-l, nha-trinh-tuong)
+    // Curved yin-yang tile roof (ba-gian-tile, nha-chu-l, nha-trinh-tuong) + watertight attic seal
+    const cornerLift = variant === 'nha-trinh-tuong' ? 0.12 : 0.24;
+    const roofZOffset = variant === 'ba-gian-tile' ? 0.32 : 0;
     const roof = new THREE.Mesh(
-      createCurvedRoofGeometry(roofW, roofD, roofRise, variant === 'nha-trinh-tuong' ? 0.12 : 0.24, 14, 8),
+      createCurvedRoofGeometry(roofW, roofD, roofRise, cornerLift, 14, 8, 0.075),
       roofMat
     );
-    roof.position.set(0, roofY, variant === 'ba-gian-tile' ? 0.32 : 0);
+    roof.position.set(0, roofY, roofZOffset);
     roof.castShadow = true;
-    g.add(roof);
-    addRoofRidges(g, roofW, roofD, roofRise, variant === 'nha-trinh-tuong' ? 0.12 : 0.24, roofY, mats);
+    const attic = new THREE.Mesh(
+      createSealedAtticGeometry({
+        wallW: width - 0.01,
+        wallD: depth - 0.01,
+        roofW,
+        roofD,
+        rise: roofRise,
+        cornerLift,
+        roofZOffset,
+        bottomY: -0.14,
+      }),
+      wallMat
+    );
+    attic.position.set(0, roofY, 0);
+    attic.castShadow = true;
+    g.add(roof, attic);
+    addRoofRidges(g, roofW, roofD, roofRise, cornerLift, roofY, mats);
 
-    // Classic porch timber columns (hiên nhà) for 3-bay house
+    // Classic porch timber columns & front tie beam (hiên nhà) for 3-bay house
     if (variant === 'ba-gian-tile') {
       [-width * 0.44, -width * 0.16, width * 0.16, width * 0.44].forEach((cx) => {
         const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.12, 8), mats.stonePlinth);
@@ -928,23 +1336,43 @@ export function buildVillageHouse(
         col.position.set(cx, plinthH + wallH * 0.46, depth / 2 + 0.78);
         g.add(drum, col);
       });
+      const porchBeam = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.14, 0.15), mats.woodDark);
+      porchBeam.position.set(0, plinthH + wallH - 0.12, depth / 2 + 0.78);
+      g.add(porchBeam);
     }
 
-    // Side L-wing kitchen/chái room for nha-chu-l
+    // Side L-wing kitchen/chái room for nha-chu-l (sealed gable ends & eaves!)
     if (variant === 'nha-chu-l') {
       const wingW = width * 0.42;
       const wingD = depth * 0.85;
       const wingH = wallH * 0.78;
+      const wingX = width * 0.5 - wingW * 0.5;
+      const wingZ = depth * 0.5 + wingD * 0.48;
       const wing = new THREE.Mesh(new THREE.BoxGeometry(wingW, wingH, wingD), wallMat);
-      wing.position.set(width * 0.5 - wingW * 0.5, plinthH + wingH / 2, depth * 0.5 + wingD * 0.48);
+      wing.position.set(wingX, plinthH + wingH / 2, wingZ);
       wing.castShadow = true;
       const wingWin = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.55), glowMat);
-      wingWin.position.set(width * 0.5 - wingW - 0.02, plinthH + 1.05, depth * 0.5 + wingD * 0.48);
+      wingWin.position.set(width * 0.5 - wingW - 0.02, plinthH + 1.05, wingZ);
       wingWin.rotation.y = -Math.PI / 2;
-      const wingRoof = new THREE.Mesh(createGableRoofGeometry(wingD + 0.65, wingW + 0.75, 0.92, 0.04, 6, 4), roofMat);
+      const wingRoof = new THREE.Mesh(createGableRoofGeometry(wingD + 0.65, wingW + 0.75, 0.92, 0.04, 6, 4, 0.068), roofMat);
       wingRoof.rotation.y = Math.PI / 2;
-      wingRoof.position.set(width * 0.5 - wingW * 0.5, plinthH + wingH - 0.05, depth * 0.5 + wingD * 0.48);
-      g.add(wing, wingWin, wingRoof);
+      wingRoof.position.set(wingX, plinthH + wingH - 0.05, wingZ);
+      const wingAttic = new THREE.Mesh(
+        createSealedAtticGeometry({
+          wallW: wingD - 0.01,
+          wallD: wingW - 0.01,
+          roofW: wingD + 0.65,
+          roofD: wingW + 0.75,
+          rise: 0.92,
+          isGable: true,
+          sag: 0.04,
+          bottomY: -0.14,
+        }),
+        wallMat
+      );
+      wingAttic.rotation.y = Math.PI / 2;
+      wingAttic.position.copy(wingRoof.position);
+      g.add(wing, wingWin, wingRoof, wingAttic);
       addClayWaterJar(g, mats, -width * 0.36, depth * 0.5 + 0.58, 0.92);
     }
 
@@ -1177,37 +1605,82 @@ export function buildDistantHouse(
     g.add(frame, pane);
   });
 
+  const baseWallMat = wallMat ?? mats.plasterWall;
   if (style === 'loft') {
+    const loftW = width * 0.86;
+    const loftD = depth * 0.82;
     const loftH = wallH * 0.7;
-    const loft = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, loftH, depth * 0.82), mats.woodWarm);
+    const loft = new THREE.Mesh(new THREE.BoxGeometry(loftW, loftH, loftD), mats.woodWarm);
     loft.position.y = wallH + loftH * 0.5 - 0.1;
     g.add(loft);
     const uWin = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.42, 0.55), winMat);
     uWin.position.set(0, wallH + loftH * 0.5, depth * 0.41 + 0.02);
     g.add(uWin);
     const rMat = opts?.roofMat ?? mats.tileRoofSlate;
-    const roof = new THREE.Mesh(createCurvedRoofGeometry(width + 0.85, depth + 0.9, 1.15, 0.22, 6, 4), rMat);
+    const roofW = width + 0.85;
+    const roofD = depth + 0.9;
+    const roof = new THREE.Mesh(createCurvedRoofGeometry(roofW, roofD, 1.15, 0.22, 6, 4, 0.065), rMat);
     roof.position.y = wallH + loftH - 0.16;
-    g.add(roof);
+    const loftAttic = new THREE.Mesh(
+      createSealedAtticGeometry({
+        wallW: loftW - 0.01,
+        wallD: loftD - 0.01,
+        roofW,
+        roofD,
+        rise: 1.15,
+        cornerLift: 0.22,
+        bottomY: -0.14,
+      }),
+      mats.woodWarm
+    );
+    loftAttic.position.y = wallH + loftH - 0.16;
+    g.add(roof, loftAttic);
   } else if (style === 'thatch' || style === 'gable') {
     const rMat = opts?.roofMat ?? (style === 'thatch' ? mats.thatch : mats.tileRoofMoss);
     const rise = style === 'thatch' ? 1.78 : 1.48;
-    const roof = new THREE.Mesh(createGableRoofGeometry(width + 1.18, depth + 1.18, rise, style === 'thatch' ? 0.1 : 0.04, 6, 4), rMat);
+    const sag = style === 'thatch' ? 0.1 : 0.04;
+    const roofW = width + 1.18;
+    const roofD = depth + 1.18;
+    const roof = new THREE.Mesh(createGableRoofGeometry(roofW, roofD, rise, sag, 6, 4, 0.07), rMat);
     roof.position.y = wallH - 0.12;
-    g.add(roof);
-    [-1, 1].forEach((sx) => {
-      const tri = createGableEndMesh(depth + 0.05, rise * 0.9, wallMat ?? mats.plasterWall, sx as -1 | 1);
-      tri.position.set(sx * width * 0.5, wallH - 0.1, 0);
-      g.add(tri);
-    });
+    const attic = new THREE.Mesh(
+      createSealedAtticGeometry({
+        wallW: width - 0.01,
+        wallD: depth - 0.01,
+        roofW,
+        roofD,
+        rise,
+        isGable: true,
+        sag,
+        bottomY: -0.14,
+      }),
+      baseWallMat
+    );
+    attic.position.y = wallH - 0.12;
+    g.add(roof, attic);
     const ridge = new THREE.Mesh(new THREE.BoxGeometry(width + 1.0, 0.14, 0.16), style === 'thatch' ? mats.bambooDark : mats.tileRidge);
     ridge.position.y = wallH + rise - 0.1;
     g.add(ridge);
   } else {
     const rMat = opts?.roofMat ?? mats.tileRoof;
-    const roof = new THREE.Mesh(createCurvedRoofGeometry(width + 1.24, depth + 1.14, 1.56, 0.28, 8, 4), rMat);
+    const roofW = width + 1.24;
+    const roofD = depth + 1.14;
+    const roof = new THREE.Mesh(createCurvedRoofGeometry(roofW, roofD, 1.56, 0.28, 8, 4, 0.07), rMat);
     roof.position.y = wallH - 0.14;
-    g.add(roof);
+    const attic = new THREE.Mesh(
+      createSealedAtticGeometry({
+        wallW: width - 0.01,
+        wallD: depth - 0.01,
+        roofW,
+        roofD,
+        rise: 1.56,
+        cornerLift: 0.28,
+        bottomY: -0.14,
+      }),
+      baseWallMat
+    );
+    attic.position.y = wallH - 0.14;
+    g.add(roof, attic);
     const ridge = new THREE.Mesh(new THREE.BoxGeometry(width + 0.88, 0.14, 0.16), mats.tileRidge);
     ridge.position.y = wallH + 1.38;
     g.add(ridge);
