@@ -79,12 +79,175 @@ export interface TetGameplayState {
   fortuneSlip: TetFortuneSlip | null;
   lanterns: AoSenLanternRecord[];
   grandChestClaimed: boolean;
-  /** 0..7 representing 27 Tết .. Mùng 4. Allows catch-up across all unlocked days <= currentDayIndex */
+  /** 0..7 representing 27 Tết .. Mùng 4, derived automatically from the real Vietnam date */
   currentDayIndex: number;
-  /** Simulated local hour of day (0..23) controlling fireworks window & time-of-day NPC activities */
+  /** Current Vietnam hour (0..23) derived automatically from real time */
   simulatedHour: number;
   /** Claimed daily milestone rewards (catch-up supported: any past/current unlocked day can be claimed once ready) */
   claimedDayIds: TetDayId[];
+}
+
+export type TetEventPhase = 'before' | 'active' | 'after';
+
+export interface RealTetDayDate {
+  dayIndex: number;
+  dateLabel: string;     // DD/MM
+  fullDateLabel: string; // DD/MM/YYYY
+}
+
+export interface RealTetSchedule {
+  year: number;
+  zodiacName: string;
+  phase: TetEventPhase;
+  todayLabel: string;    // DD/MM/YYYY
+  hour: number;          // 0..23 (Asia/Ho_Chi_Minh)
+  minute: number;        // 0..59 (Asia/Ho_Chi_Minh)
+  currentDayIndex: number; // 0..7 when active; -1 when before; 7 when after
+  daysUntilStart: number;  // days until 27 Tết (0 if active/after)
+  isEventActive: boolean;
+  dayDates: RealTetDayDate[];
+}
+
+interface TetYearEntry {
+  year: number;
+  zodiacName: string;
+  /** Gregorian date of Mùng 1 Tết Nguyên Đán in Vietnam (UTC+7) */
+  mung1Year: number;
+  mung1Month: number; // 1..12
+  mung1Day: number;   // 1..31
+}
+
+const VIETNAM_TET_DATES: TetYearEntry[] = [
+  { year: 2025, zodiacName: 'Ất Tỵ', mung1Year: 2025, mung1Month: 1, mung1Day: 29 },
+  { year: 2026, zodiacName: 'Bính Ngọ', mung1Year: 2026, mung1Month: 2, mung1Day: 17 },
+  { year: 2027, zodiacName: 'Đinh Mùi', mung1Year: 2027, mung1Month: 2, mung1Day: 6 },
+  { year: 2028, zodiacName: 'Mậu Thân', mung1Year: 2028, mung1Month: 1, mung1Day: 26 },
+  { year: 2029, zodiacName: 'Kỷ Dậu', mung1Year: 2029, mung1Month: 2, mung1Day: 13 },
+  { year: 2030, zodiacName: 'Canh Tuất', mung1Year: 2030, mung1Month: 2, mung1Day: 2 },
+];
+
+const MS_PER_DAY = 86_400_000;
+
+function toEpochDay(year: number, month: number, day: number): number {
+  return Math.floor(Date.UTC(year, month - 1, day) / MS_PER_DAY);
+}
+
+function formatFromEpochDay(epochDay: number): { dateLabel: string; fullDateLabel: string } {
+  const dt = new Date(epochDay * MS_PER_DAY);
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = dt.getUTCFullYear();
+  return { dateLabel: `${dd}/${mm}`, fullDateLabel: `${dd}/${mm}/${yyyy}` };
+}
+
+function getVietnamNowParts(now: Date): { year: number; month: number; day: number; hour: number; minute: number } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const read = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(parts.find((p) => p.type === type)?.value ?? '0');
+    const year = read('year');
+    const month = read('month');
+    const day = read('day');
+    const hour = read('hour') % 24;
+    const minute = read('minute') % 60;
+    if (year >= 2000 && month >= 1 && day >= 1) {
+      return { year, month, day, hour, minute };
+    }
+  } catch {
+    // Fallback below uses fixed UTC+7 offset for Vietnam
+  }
+  const vn = new Date(now.getTime() + 7 * 3_600_000);
+  return {
+    year: vn.getUTCFullYear(),
+    month: vn.getUTCMonth() + 1,
+    day: vn.getUTCDate(),
+    hour: vn.getUTCHours(),
+    minute: vn.getUTCMinutes(),
+  };
+}
+
+/**
+ * Automatically maps the real current time (Asia/Ho_Chi_Minh) onto the 8-day Tết schedule
+ * (Mùng 1 - 4 days = 27 Tết slot .. Mùng 1 + 3 days = Mùng 4 slot).
+ */
+export function resolveRealTetSchedule(now: Date = new Date()): RealTetSchedule {
+  const vn = getVietnamNowParts(now);
+  const todayEpoch = toEpochDay(vn.year, vn.month, vn.day);
+  const todayLabel = `${String(vn.day).padStart(2, '0')}/${String(vn.month).padStart(2, '0')}/${vn.year}`;
+
+  // Pick the first Tết season whose Mùng 4 (Mùng 1 + 3) has not passed yet
+  let target = VIETNAM_TET_DATES[VIETNAM_TET_DATES.length - 1];
+  for (const entry of VIETNAM_TET_DATES) {
+    const mung4Epoch = toEpochDay(entry.mung1Year, entry.mung1Month, entry.mung1Day) + 3;
+    if (mung4Epoch >= todayEpoch) {
+      target = entry;
+      break;
+    }
+  }
+
+  const mung1Epoch = toEpochDay(target.mung1Year, target.mung1Month, target.mung1Day);
+  const startEpoch = mung1Epoch - 4; // dayIndex 0 (27 Tết slot)
+  const endEpoch = mung1Epoch + 3;   // dayIndex 7 (Mùng 4 slot)
+
+  const dayDates: RealTetDayDate[] = Array.from({ length: 8 }, (_, idx) => {
+    const formatted = formatFromEpochDay(startEpoch + idx);
+    return {
+      dayIndex: idx,
+      dateLabel: formatted.dateLabel,
+      fullDateLabel: formatted.fullDateLabel,
+    };
+  });
+
+  if (todayEpoch < startEpoch) {
+    return {
+      year: target.year,
+      zodiacName: target.zodiacName,
+      phase: 'before',
+      todayLabel,
+      hour: vn.hour,
+      minute: vn.minute,
+      currentDayIndex: -1,
+      daysUntilStart: startEpoch - todayEpoch,
+      isEventActive: false,
+      dayDates,
+    };
+  }
+
+  if (todayEpoch > endEpoch) {
+    return {
+      year: target.year,
+      zodiacName: target.zodiacName,
+      phase: 'after',
+      todayLabel,
+      hour: vn.hour,
+      minute: vn.minute,
+      currentDayIndex: 7,
+      daysUntilStart: 0,
+      isEventActive: false,
+      dayDates,
+    };
+  }
+
+  return {
+    year: target.year,
+    zodiacName: target.zodiacName,
+    phase: 'active',
+    todayLabel,
+    hour: vn.hour,
+    minute: vn.minute,
+    currentDayIndex: todayEpoch - startEpoch,
+    daysUntilStart: 0,
+    isEventActive: true,
+    dayDates,
+  };
 }
 
 export const INITIAL_LIXI_TURNS = 3;
@@ -321,7 +484,8 @@ export const DEFAULT_LANTERN_WISHES: string[] = [
   'Chúc mọi người một đêm Giao thừa ấm áp!',
 ];
 
-export function createInitialGameplayState(): TetGameplayState {
+export function createInitialGameplayState(now?: Date): TetGameplayState {
+  const schedule = now ? resolveRealTetSchedule(now) : null;
   return {
     xp: 30,
     cashVnd: 0,
@@ -333,8 +497,8 @@ export function createInitialGameplayState(): TetGameplayState {
     fortuneSlip: null,
     lanterns: [],
     grandChestClaimed: false,
-    currentDayIndex: 0,
-    simulatedHour: 16,
+    currentDayIndex: schedule ? schedule.currentDayIndex : 0,
+    simulatedHour: schedule ? schedule.hour : 16,
     claimedDayIds: [],
   };
 }
@@ -714,7 +878,7 @@ export function getCalendarDayStatus(
 ): CalendarDayStatus | null {
   const day = TET_CALENDAR_DAYS[dayIndex];
   if (!day) return null;
-  const unlocked = unlockAllPreview || day.dayIndex <= state.currentDayIndex;
+  const unlocked = unlockAllPreview || (state.currentDayIndex >= 0 && day.dayIndex <= state.currentDayIndex);
   const completed = isCalendarDayCompleted(state, day.id);
   const claimed = state.claimedDayIds.includes(day.id);
   const isCatchUp = unlocked && !claimed && day.dayIndex < state.currentDayIndex;
@@ -764,48 +928,229 @@ export function isFireworksActiveWindow(dayId: TetDayId, hour: number): boolean 
 
 export function getSuggestedMoodForDayAndHour(dayId: TetDayId, hour: number): LightingMood {
   const h = normalizeSimulatedHour(hour);
-  if (h >= 19 || h < 5) return 'night';
-  if (h >= 16 && h < 19) return 'dusk';
+  // Vietnam winter/spring dusk is ~16:00-17:59; night 18:00-05:59; daytime 06:00-15:59
+  if (h >= 18 || h < 6) return 'night';
+  if (h >= 16 && h < 18) return 'dusk';
   if (dayId === '30-tet' && h >= 18) return 'night';
   return 'morning';
 }
 
+export type TimeOfDayPeriod =
+  | 'dawn'
+  | 'morning'
+  | 'midday'
+  | 'afternoon'
+  | 'evening'
+  | 'late-night';
+
 export interface VillageActivityState {
   dayId: TetDayId;
   hour: number;
+  timePeriod: TimeOfDayPeriod;
+  timePeriodLabel: string;
+  crowdLevelLabel: string;
   wrappingBanhChung: boolean;
   boilingBanhChung: boolean;
   giaoThuaOffering: boolean;
   watchingFireworks: boolean;
   fireworksAllowed: boolean;
+  /** Fraction of plaza strolling crowd active (0..1) */
+  marketCrowdRatio: number;
+  /** Fraction of stall shoppers browsing (0..1) */
+  marketShopperRatio: number;
+  /** Fraction of village road walkers & cyclists active (0..1) */
+  villageRoadRatio: number;
+  /** Authentic activity toggles by Tết day & time of day */
+  showMarketVendors: boolean;
+  showIndoorFamily: boolean;
+  showSweepers: boolean;
+  showTeaElders: boolean;
+  showPlayingKids: boolean;
+  showFieldWorkers: boolean;
   activityLabels: string[];
+}
+
+function getTimeOfDayPeriod(hour: number): { period: TimeOfDayPeriod; label: string } {
+  if (hour >= 5 && hour < 8) return { period: 'dawn', label: 'Sáng sớm' };
+  if (hour >= 8 && hour < 11) return { period: 'morning', label: 'Buổi sáng' };
+  if (hour >= 11 && hour < 14) return { period: 'midday', label: 'Buổi trưa' };
+  if (hour >= 14 && hour < 18) return { period: 'afternoon', label: 'Buổi chiều' };
+  if (hour >= 18 && hour < 22) return { period: 'evening', label: 'Buổi tối' };
+  return { period: 'late-night', label: 'Đêm khuya' };
+}
+
+function getCrowdDensity(
+  dayId: TetDayId,
+  hour: number
+): { crowd: number; shopper: number; road: number } {
+  const { period } = getTimeOfDayPeriod(hour);
+
+  // Riêng Đêm 30 (30 Tết 19:00-23:59 & Mùng 1 00:00-01:59): nhộn nhịp nhất dịp Tết!
+  if ((dayId === '30-tet' && hour >= 19) || (dayId === 'mung-1' && hour < 2)) {
+    return { crowd: 1.0, shopper: 0.78, road: 1.0 };
+  }
+
+  // 27-29 Tết: sáng sớm đi làm đồng, trưa về ăn cơm, chiều đông đúc nhất, đêm từ 22h chợ đóng cửa
+  if (dayId === '27-tet' || dayId === '28-tet' || dayId === '29-tet') {
+    switch (period) {
+      case 'dawn':
+        return { crowd: 0.28, shopper: 0.22, road: 0.6 };
+      case 'morning':
+        return { crowd: 0.68, shopper: 0.65, road: 0.8 };
+      case 'midday':
+        return { crowd: 0.18, shopper: 0.15, road: 0.2 };
+      case 'afternoon':
+        return { crowd: 1.0, shopper: 1.0, road: 0.96 };
+      case 'evening':
+        return { crowd: 0.48, shopper: 0.42, road: 0.45 };
+      case 'late-night':
+        return { crowd: 0.0, shopper: 0.0, road: 0.08 };
+    }
+  }
+
+  // 30 Tết (ban ngày -> 18h ăn cơm tất niên -> 19h+ xử lý ở trên: nhộn nhịp nhất)
+  if (dayId === '30-tet') {
+    if (hour >= 18) return { crowd: 0.42, shopper: 0.3, road: 0.45 };
+    switch (period) {
+      case 'dawn':
+        return { crowd: 0.34, shopper: 0.3, road: 0.65 };
+      case 'morning':
+        return { crowd: 0.76, shopper: 0.74, road: 0.88 };
+      case 'midday':
+        return { crowd: 0.22, shopper: 0.18, road: 0.24 };
+      case 'afternoon':
+        return { crowd: 0.95, shopper: 0.92, road: 0.94 };
+      default:
+        return { crowd: 0.0, shopper: 0.0, road: 0.08 };
+    }
+  }
+
+  // Mùng 1 (00-01h đã xử lý ở trên là Đêm 30 đón Giao Thừa; từ 02h ngủ nghỉ)
+  if (dayId === 'mung-1') {
+    switch (period) {
+      case 'dawn':
+        return { crowd: 0.16, shopper: 0.1, road: 0.28 };
+      case 'morning':
+        return { crowd: 0.46, shopper: 0.28, road: 0.72 };
+      case 'midday':
+        return { crowd: 0.14, shopper: 0.1, road: 0.18 };
+      case 'afternoon':
+        return { crowd: 0.72, shopper: 0.45, road: 0.88 };
+      case 'evening':
+        return { crowd: 0.36, shopper: 0.22, road: 0.4 };
+      case 'late-night':
+        return { crowd: 0.0, shopper: 0.0, road: 0.08 };
+    }
+  }
+
+  // Mùng 2-4: sáng sớm vắng, trưa quây quần ăn cơm, chiều du xuân đông nhất, đêm 22h+ yên tĩnh
+  switch (period) {
+    case 'dawn':
+      return { crowd: 0.22, shopper: 0.16, road: 0.48 };
+    case 'morning':
+      return { crowd: 0.56, shopper: 0.48, road: 0.78 };
+    case 'midday':
+      return { crowd: 0.16, shopper: 0.12, road: 0.2 };
+    case 'afternoon':
+      return { crowd: 0.86, shopper: 0.72, road: 0.92 };
+    case 'evening':
+      return { crowd: 0.42, shopper: 0.3, road: 0.42 };
+    case 'late-night':
+      return { crowd: 0.0, shopper: 0.0, road: 0.08 };
+  }
 }
 
 export function getActiveVillageActivities(dayId: TetDayId, hour: number): VillageActivityState {
   const h = normalizeSimulatedHour(hour);
-  const wrappingBanhChung = dayId === '28-tet' || dayId === '29-tet';
+  const { period, label: timePeriodLabel } = getTimeOfDayPeriod(h);
+  const density = getCrowdDensity(dayId, h);
+
+  const isGiaoThuaPeak = (dayId === '30-tet' && h >= 19) || (dayId === 'mung-1' && h < 2);
+  const isNormalNight = period === 'late-night' && !isGiaoThuaPeak;
+
+  const wrappingBanhChung = (dayId === '28-tet' || dayId === '29-tet') && h >= 6 && h < 22;
   const boilingBanhChung = dayId === '28-tet' || dayId === '29-tet' || (dayId === '30-tet' && h < 18);
   const giaoThuaOffering = (dayId === '30-tet' && h >= 17) || (dayId === 'mung-1' && h < 5);
   const fireworksAllowed = isFireworksActiveWindow(dayId, h);
   const watchingFireworks = fireworksAllowed;
 
+  // Stall vendors go home to sleep during normal late nights (22:00-04:59) when market is empty
+  const showMarketVendors = density.crowd > 0 || density.shopper > 0 || isGiaoThuaPeak;
+  // Families gather visibly inside open houses while awake (especially lunch, dinner, Giao Thừa), sleep 22h-05h
+  const showIndoorFamily = !isNormalNight;
+  // Vietnamese tradition: never sweep yards on Mùng 1; daytime only, pausing at lunch/night
+  const showSweepers =
+    dayId !== 'mung-1' &&
+    ((dayId === '30-tet' && h >= 6 && h < 15 && !(h >= 11 && h < 13)) ||
+      (dayId !== '30-tet' && h >= 6 && h < 17 && !(h >= 11 && h < 13)));
+  // Elders drink tea outside during awake daytime/evening (and stay up for Giao Thừa), rest from 22h
+  const showTeaElders = (h >= 7 && h < 22) || isGiaoThuaPeak;
+  // Children play outside except midday lunch/nap (11-13h) and night (22h+), staying up for Giao Thừa
+  const showPlayingKids = (h >= 7 && h < 11) || (h >= 14 && h < 22) || isGiaoThuaPeak;
+  // Farmers go to the fields early morning (5-10h) and afternoon (14-17h); rest at midday lunch & Mùng 1
+  const showFieldWorkers =
+    dayId !== 'mung-1' && ((h >= 5 && h < 11) || (h >= 14 && h < 18));
+
+  const crowdLevelLabel = isGiaoThuaPeak
+    ? 'Đêm 30 nhộn nhịp nhất'
+    : density.crowd === 0
+      ? 'Chợ nghỉ đêm'
+      : density.crowd >= 0.85
+        ? 'Chợ chiều đông đúc'
+        : density.crowd >= 0.55
+          ? 'Chợ nhộn nhịp'
+          : density.crowd >= 0.25
+            ? 'Chợ ít người'
+            : 'Chợ rất vắng';
+
   const activityLabels: string[] = [];
-  if (wrappingBanhChung) activityLabels.push('Gói bánh chưng sân nhà');
-  if (boilingBanhChung) activityLabels.push('Nổi lửa luộc bánh chưng');
-  if (giaoThuaOffering) activityLabels.push('Thắp hương cúng Giao Thừa');
-  if (watchingFireworks) activityLabels.push('Tụ tập xem pháo hoa');
-  if (activityLabels.length === 0) {
-    activityLabels.push(dayId === '27-tet' ? 'Dọn sân, sắm hoa đón Tết' : 'Du xuân, thăm hỏi đầu năm');
+  if (isGiaoThuaPeak) {
+    activityLabels.push('Đón Giao Thừa', 'Tụ tập xem pháo hoa');
+  } else if (isNormalNight) {
+    activityLabels.push('Đêm khuya cả làng ngủ nghỉ');
+  } else if (period === 'dawn') {
+    activityLabels.push(dayId === 'mung-1' ? 'Sáng sớm yên bình ngày Tết' : 'Đa phần ra đồng làm sớm');
+  } else if (period === 'midday') {
+    activityLabels.push('Cả nhà về ăn cơm trưa');
+  } else if (period === 'afternoon') {
+    activityLabels.push('Phiên chợ chiều đông nhất ngày');
+  }
+
+  if (!isNormalNight && !isGiaoThuaPeak) {
+    if (wrappingBanhChung) activityLabels.push('Gói bánh chưng');
+    if (boilingBanhChung) activityLabels.push('Luộc bánh chưng');
+    if (giaoThuaOffering) activityLabels.push('Cúng Giao Thừa');
+    if (dayId === '30-tet' && h === 18) activityLabels.push('Ăn cơm tất niên');
+    if (showSweepers && dayId === '27-tet' && period === 'morning') activityLabels.push('Quét dọn sân nhà');
+    if (activityLabels.length === 0) {
+      if (dayId === 'mung-1' || dayId === 'mung-2' || dayId === 'mung-3' || dayId === 'mung-4') {
+        activityLabels.push('Du xuân, chúc Tết họ hàng');
+      } else {
+        activityLabels.push('Dạo chợ, sắm sửa đón Tết');
+      }
+    }
   }
 
   return {
     dayId,
     hour: h,
+    timePeriod: period,
+    timePeriodLabel,
+    crowdLevelLabel,
     wrappingBanhChung,
     boilingBanhChung,
     giaoThuaOffering,
     watchingFireworks,
     fireworksAllowed,
+    marketCrowdRatio: density.crowd,
+    marketShopperRatio: density.shopper,
+    villageRoadRatio: density.road,
+    showMarketVendors,
+    showIndoorFamily,
+    showSweepers,
+    showTeaElders,
+    showPlayingKids,
+    showFieldWorkers,
     activityLabels,
   };
 }
@@ -843,7 +1188,7 @@ export function applyClaimCalendarDay(
   if (!day) {
     return { ok: false, reason: 'not-found', next: state, gainedXp: 0, gainedTurns: 0, gainedVnd: 0 };
   }
-  if (!unlockAllPreview && day.dayIndex > state.currentDayIndex) {
+  if (!unlockAllPreview && (state.currentDayIndex < 0 || day.dayIndex > state.currentDayIndex)) {
     return { ok: false, reason: 'locked', next: state, gainedXp: 0, gainedTurns: 0, gainedVnd: 0 };
   }
   if (state.claimedDayIds.includes(dayId)) {

@@ -813,14 +813,31 @@ export function buildVillageLife(
   const giaoThuaPropsGroup = new THREE.Group();
   const giaoThuaPeopleGroup = new THREE.Group();
   const fireworkCrowdGroup = new THREE.Group();
+  const sweepersGroup = new THREE.Group();
+  const teaEldersGroup = new THREE.Group();
+  const kidsGroup = new THREE.Group();
+  const fieldWorkersGroup = new THREE.Group();
   const outerCorners = buildOuterCornerLife(mats, heightAt);
   propsGroup.add(wrappingPropsGroup, giaoThuaPropsGroup, outerCorners.propsGroup);
-  peopleGroup.add(wrappingPeopleGroup, giaoThuaPeopleGroup, fireworkCrowdGroup, outerCorners.peopleGroup);
+  peopleGroup.add(
+    wrappingPeopleGroup,
+    giaoThuaPeopleGroup,
+    fireworkCrowdGroup,
+    sweepersGroup,
+    teaEldersGroup,
+    kidsGroup,
+    fieldWorkersGroup,
+    outerCorners.peopleGroup
+  );
 
   let boilingActive = false;
   let wrappingActive = false;
   let giaoThuaActive = false;
   let watchingFireworksActive = false;
+  let sweepersActive = true;
+  let kidsActive = true;
+  let teaEldersActive = true;
+  let fieldWorkersActive = true;
 
   const sweepers: SweeperEntry[] = [];
   const walkers: WalkerEntry[] = [];
@@ -1071,7 +1088,7 @@ export function buildVillageLife(
     fig.add(broomPivot);
     fig.position.set(sx, y, sz);
     fig.rotation.y = ry;
-    peopleGroup.add(fig);
+    sweepersGroup.add(fig);
     sweepers.push({ group: fig, broomPivot, baseX: sx, baseZ: sz, baseY: y, baseRy: ry, phase });
   });
 
@@ -1118,7 +1135,7 @@ export function buildVillageLife(
       pairWrap.add(elder);
       idleBreathe.push({ group: elder, phase: idx * 2.1 + sIdx * 1.4, baseScale: 0.98 });
     });
-    peopleGroup.add(pairWrap);
+    teaEldersGroup.add(pairWrap);
   });
 
   /* ---------- 4. Connected Village Road-Graph Random Roaming (Walkers & Cyclists) ---------- */
@@ -1373,7 +1390,7 @@ export function buildVillageLife(
   );
   wellDrawer.position.set(-6.15, 0.18, -5.85);
   wellDrawer.rotation.y = -2.1;
-  peopleGroup.add(wellDrawer);
+  fieldWorkersGroup.add(wellDrawer);
   bobbers.push({ obj: wellDrawer, phase: 0.4, amp: 0.04, speed: 2.6, baseY: 0.18 });
 
   // 7b. Rinsing lá dong in a red basin beside the well stone trough
@@ -1391,7 +1408,7 @@ export function buildVillageLife(
   );
   washer.position.set(-5.25, 0.18, -6.9);
   washer.rotation.y = -1.65;
-  peopleGroup.add(washer);
+  fieldWorkersGroup.add(washer);
   bobbers.push({ obj: washer, phase: 1.8, amp: 0.025, speed: 3.2, baseY: 0.18 });
 
   // 7c. Pond bank angler holding a bamboo fishing rod overlooking Ao Sen (11.6, 0, -0.4)
@@ -1405,7 +1422,7 @@ export function buildVillageLife(
   rod.rotation.x = 1.05;
   rod.position.set(0.18, 0.62, 1.0);
   angler.add(rod);
-  peopleGroup.add(angler);
+  fieldWorkersGroup.add(angler);
   idleBreathe.push({ group: angler, phase: 0.9, baseScale: 0.95 });
 
   // 7d. Villager standing on Ao Sen north bank rinsing greens
@@ -1415,7 +1432,7 @@ export function buildVillageLife(
   );
   pondHelper.position.set(12.2, 0.02, -3.55);
   pondHelper.rotation.y = -0.3;
-  peopleGroup.add(pondHelper);
+  fieldWorkersGroup.add(pondHelper);
   bobbers.push({ obj: pondHelper, phase: 3.1, amp: 0.03, speed: 2.2, baseY: 0.02 });
 
   /* ---------- 8. Gardeners Watering Kitchen Beds & Front-Yard Neighbors ---------- */
@@ -1461,7 +1478,7 @@ export function buildVillageLife(
     }
     p.position.set(gs.x, y, gs.z);
     p.rotation.y = gs.ry;
-    peopleGroup.add(p);
+    fieldWorkersGroup.add(p);
     bobbers.push({ obj: p, phase: idx * 1.4, amp: 0.028, speed: 2.1, baseY: y });
   });
 
@@ -1498,7 +1515,7 @@ export function buildVillageLife(
       lant.position.set(0.22, 0.52, 0.14);
       kid.add(lant);
     }
-    peopleGroup.add(kid);
+    kidsGroup.add(kid);
     const kInitX = kc.cx + Math.cos(idx * 1.65) * kc.rx;
     const kInitZ = kc.cz + Math.sin(idx * 1.65) * kc.rz;
     kids.push({
@@ -1662,21 +1679,24 @@ export function buildVillageLife(
     }
 
     // Courtyard sweepers rhythmic sweeping motion with subtle wind-free natural lean
-    for (let i = 0; i < sweepers.length; i++) {
-      const sw = sweepers[i];
-      const swing = Math.sin(elapsed * 2.6 + sw.phase);
-      sw.broomPivot.rotation.z = swing * 0.42;
-      sw.broomPivot.rotation.y = swing * 0.18;
-      sw.group.rotation.y = lerpAngle(sw.group.rotation.y, sw.baseRy + swing * 0.16, 0.15);
-      sw.group.position.x = sw.baseX + Math.sin(elapsed * 0.45 + sw.phase) * 0.42;
-      sw.group.position.z = sw.baseZ + Math.cos(elapsed * 0.35 + sw.phase) * 0.28;
-      sw.group.position.y = sw.baseY + Math.abs(swing) * 0.014;
-      animatePersonWalk(sw.group, elapsed * 3.2 + sw.phase, 0.26);
+    if (sweepersActive) {
+      for (let i = 0; i < sweepers.length; i++) {
+        const sw = sweepers[i];
+        const swing = Math.sin(elapsed * 2.6 + sw.phase);
+        sw.broomPivot.rotation.z = swing * 0.42;
+        sw.broomPivot.rotation.y = swing * 0.18;
+        sw.group.rotation.y = lerpAngle(sw.group.rotation.y, sw.baseRy + swing * 0.16, 0.15);
+        sw.group.position.x = sw.baseX + Math.sin(elapsed * 0.45 + sw.phase) * 0.42;
+        sw.group.position.z = sw.baseZ + Math.cos(elapsed * 0.35 + sw.phase) * 0.28;
+        sw.group.position.y = sw.baseY + Math.abs(swing) * 0.014;
+        animatePersonWalk(sw.group, elapsed * 3.2 + sw.phase, 0.26);
+      }
     }
 
     // Walkers roaming randomly across connected village roads with right-hand lanes & lively leg strides
     for (let i = 0; i < walkers.length; i++) {
       const w = walkers[i];
+      if (!w.group.visible) continue;
       w.progress += (w.metersPerSec * dt) / w.edge.length;
       let teleported = false;
       if (w.progress >= 1) {
@@ -1722,6 +1742,7 @@ export function buildVillageLife(
     // Cyclists roaming randomly across the road network with exact wheel rolling, turn lean & circular pedaling
     for (let i = 0; i < cyclists.length; i++) {
       const cy = cyclists[i];
+      if (!cy.group.visible) continue;
       cy.progress += (cy.metersPerSec * dt) / cy.edge.length;
       let teleported = false;
       if (cy.progress >= 1) {
@@ -1773,40 +1794,49 @@ export function buildVillageLife(
     }
 
     // Playful children running joyfully around courtyards with lively strides & smooth turns
-    for (let i = 0; i < kids.length; i++) {
-      const k = kids[i];
-      const t = elapsed * k.speed + k.phase;
-      const nx = k.cx + Math.cos(t) * k.rx;
-      const nz = k.cz + Math.sin(t) * k.rz;
-      const ds = Math.hypot(nx - k.lastX, nz - k.lastZ);
-      k.lastX = nx;
-      k.lastZ = nz;
-      k.walkPhase += Math.max(dt * 8.2, Math.min(0.55, ds * 4.8));
-      const dx = -Math.sin(t) * k.rx;
-      const dz = Math.cos(t) * k.rz;
-      const desiredYaw = Math.atan2(dx, dz);
-      k.curYaw = lerpAngle(k.curYaw, desiredYaw, Math.min(1, dt * 8));
-      const yAdd = Math.abs(nx) < 6 && nz < -6 ? 0.08 : 0;
-      k.group.position.set(nx, heightAt(nx, nz) + yAdd + Math.abs(Math.sin(k.walkPhase)) * 0.055, nz);
-      k.group.rotation.y = k.curYaw;
-      animatePersonWalk(k.group, k.walkPhase, 1.25);
-      if (k.lantern) k.lantern.rotation.z = Math.sin(elapsed * 5.2 + k.phase) * 0.14;
+    if (kidsActive) {
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i];
+        const t = elapsed * k.speed + k.phase;
+        const nx = k.cx + Math.cos(t) * k.rx;
+        const nz = k.cz + Math.sin(t) * k.rz;
+        const ds = Math.hypot(nx - k.lastX, nz - k.lastZ);
+        k.lastX = nx;
+        k.lastZ = nz;
+        k.walkPhase += Math.max(dt * 8.2, Math.min(0.55, ds * 4.8));
+        const dx = -Math.sin(t) * k.rx;
+        const dz = Math.cos(t) * k.rz;
+        const desiredYaw = Math.atan2(dx, dz);
+        k.curYaw = lerpAngle(k.curYaw, desiredYaw, Math.min(1, dt * 8));
+        const yAdd = Math.abs(nx) < 6 && nz < -6 ? 0.08 : 0;
+        k.group.position.set(nx, heightAt(nx, nz) + yAdd + Math.abs(Math.sin(k.walkPhase)) * 0.055, nz);
+        k.group.rotation.y = k.curYaw;
+        animatePersonWalk(k.group, k.walkPhase, 1.25);
+        if (k.lantern) k.lantern.rotation.z = Math.sin(elapsed * 5.2 + k.phase) * 0.14;
+      }
     }
 
     // Subtle idle breathing & arm-driven chores (scooping, rinsing, watering instead of full-body bobbing!)
-    for (let i = 0; i < idleBreathe.length; i++) {
-      const b = idleBreathe[i];
-      b.group.scale.y = b.baseScale * (1 + Math.sin(elapsed * 2.0 + b.phase) * 0.016);
+    if (teaEldersActive || fieldWorkersActive) {
+      for (let i = 0; i < idleBreathe.length; i++) {
+        const b = idleBreathe[i];
+        if (!b.group.visible) continue;
+        const parent = b.group.parent;
+        if (parent && (!parent.visible || (parent.parent && !parent.parent.visible))) continue;
+        b.group.scale.y = b.baseScale * (1 + Math.sin(elapsed * 2.0 + b.phase) * 0.016);
+      }
     }
-    for (let i = 0; i < bobbers.length; i++) {
-      const b = bobbers[i];
-      const chore = Math.sin(elapsed * b.speed + b.phase);
-      b.obj.position.y = b.baseY + Math.max(0, chore) * b.amp * 0.4;
-      b.obj.rotation.x = 0.06 + chore * 0.07;
-      const limbs = b.obj.userData.limbs as { armL: THREE.Group | null; armR: THREE.Group | null } | undefined;
-      if (limbs) {
-        if (limbs.armR) limbs.armR.rotation.x = -0.72 + chore * 0.34;
-        if (limbs.armL) limbs.armL.rotation.x = -0.58 - chore * 0.24;
+    if (fieldWorkersActive) {
+      for (let i = 0; i < bobbers.length; i++) {
+        const b = bobbers[i];
+        const chore = Math.sin(elapsed * b.speed + b.phase);
+        b.obj.position.y = b.baseY + Math.max(0, chore) * b.amp * 0.4;
+        b.obj.rotation.x = 0.06 + chore * 0.07;
+        const limbs = b.obj.userData.limbs as { armL: THREE.Group | null; armR: THREE.Group | null } | undefined;
+        if (limbs) {
+          if (limbs.armR) limbs.armR.rotation.x = -0.72 + chore * 0.34;
+          if (limbs.armL) limbs.armL.rotation.x = -0.58 - chore * 0.24;
+        }
       }
     }
 
@@ -1888,13 +1918,30 @@ export function buildVillageLife(
     boilingActive = activities.boilingBanhChung;
     giaoThuaActive = activities.giaoThuaOffering;
     watchingFireworksActive = activities.watchingFireworks;
+    sweepersActive = activities.showSweepers;
+    kidsActive = activities.showPlayingKids;
+    teaEldersActive = activities.showTeaElders;
+    fieldWorkersActive = activities.showFieldWorkers;
 
     wrappingPropsGroup.visible = wrappingActive;
     wrappingPeopleGroup.visible = wrappingActive;
     giaoThuaPropsGroup.visible = giaoThuaActive;
     giaoThuaPeopleGroup.visible = giaoThuaActive;
     fireworkCrowdGroup.visible = watchingFireworksActive;
+    sweepersGroup.visible = sweepersActive;
+    kidsGroup.visible = kidsActive;
+    teaEldersGroup.visible = teaEldersActive;
+    fieldWorkersGroup.visible = fieldWorkersActive;
     outerCorners.setSchedule(activities.dayId, activities.hour);
+
+    const activeWalkers = Math.round(walkers.length * activities.villageRoadRatio);
+    for (let i = 0; i < walkers.length; i++) {
+      walkers[i].group.visible = i < activeWalkers;
+    }
+    const activeCyclists = Math.round(cyclists.length * activities.villageRoadRatio);
+    for (let i = 0; i < cyclists.length; i++) {
+      cyclists[i].group.visible = i < activeCyclists;
+    }
 
     for (let i = 0; i < hearths.length; i++) {
       const h = hearths[i];
@@ -1910,12 +1957,24 @@ export function buildVillageLife(
   setActivities({
     dayId: '27-tet',
     hour: 16,
+    timePeriod: 'afternoon',
+    timePeriodLabel: 'Buổi chiều',
+    crowdLevelLabel: 'Chợ đông đúc',
     wrappingBanhChung: false,
     boilingBanhChung: false,
     giaoThuaOffering: false,
     watchingFireworks: false,
     fireworksAllowed: false,
-    activityLabels: ['Dọn sân, sắm hoa đón Tết'],
+    marketCrowdRatio: 1.0,
+    marketShopperRatio: 1.0,
+    villageRoadRatio: 0.96,
+    showMarketVendors: true,
+    showIndoorFamily: true,
+    showSweepers: true,
+    showTeaElders: true,
+    showPlayingKids: true,
+    showFieldWorkers: true,
+    activityLabels: ['Phiên chợ chiều đông nhất ngày'],
   });
 
   function dispose() {

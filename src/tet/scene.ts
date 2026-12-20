@@ -52,7 +52,12 @@ import { disposeChibiCache } from './chibi';
 import { buildVillageLife } from './villageLife';
 import { buildInterHouseGreenery } from './villageGreenery';
 import { buildVillageDetails } from './villageDetails';
-import { createMarketChatBubbles } from './chatBubbles';
+import { createMarketChatBubbles, type NpcInteractionMeta } from './chatBubbles';
+import {
+  updateOpenHouseActors,
+  type AnimatedIndoorActor,
+  type OpenHouseSceneKind,
+} from './openHouses';
 
 export type SceneTapEvent =
   | { type: 'lixi'; index: number; source: 'stall-eave' | 'basket' | 'dao-branch' }
@@ -713,20 +718,21 @@ export function mountTetMarketScene(
     wh: number;
     variant: HouseVariant;
     seed: number;
+    openDoor?: OpenHouseSceneKind;
     fence?: { ox: number; oz: number; len: number; ry: number };
     hay?: { ox: number; oz: number };
   }> = [
     // West side facing the west lane & market (all cleared >= 0.8m off every road!)
-    { x: -20.8, z: -0.6, ry: 1.42, w: 5.6, d: 3.5, wh: 2.5, variant: 'nha-hai-tang', seed: 1 },
-    { x: -21.4, z: 6.4, ry: 1.52, w: 5.2, d: 3.4, wh: 2.35, variant: 'nha-tranh', seed: 2, fence: { ox: 3.0, oz: 1.8, len: 3.6, ry: 1.52 }, hay: { ox: 2.8, oz: -1.8 } },
-    { x: -11.4, z: 12.2, ry: 2.15, w: 5.0, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 3, fence: { ox: -0.6, oz: 2.5, len: 4.0, ry: 0 } },
+    { x: -20.8, z: -0.6, ry: 1.42, w: 5.6, d: 3.5, wh: 2.5, variant: 'nha-hai-tang', seed: 1, openDoor: 'dinner' },
+    { x: -21.4, z: 6.4, ry: 1.52, w: 5.2, d: 3.4, wh: 2.35, variant: 'nha-tranh', seed: 2, openDoor: 'tea', fence: { ox: 3.0, oz: 1.8, len: 3.6, ry: 1.52 }, hay: { ox: 2.8, oz: -1.8 } },
+    { x: -11.4, z: 12.2, ry: 2.15, w: 5.0, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 3, openDoor: 'banh-chung', fence: { ox: -0.6, oz: 2.5, len: 4.0, ry: 0 } },
     // East side facing the east lane & pond
     { x: 21.4, z: -0.4, ry: -1.45, w: 5.4, d: 3.4, wh: 2.45, variant: 'nha-chu-l', seed: 4 },
-    { x: 21.8, z: 6.6, ry: -1.55, w: 5.2, d: 3.3, wh: 2.35, variant: 'ba-gian-tile', seed: 5, fence: { ox: 0.0, oz: 2.6, len: 4.4, ry: 0 } },
-    { x: 11.4, z: 12.4, ry: -2.18, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 6, hay: { ox: -2.8, oz: 1.8 } },
+    { x: 21.8, z: 6.6, ry: -1.55, w: 5.2, d: 3.3, wh: 2.35, variant: 'ba-gian-tile', seed: 5, openDoor: 'tea', fence: { ox: 0.0, oz: 2.6, len: 4.4, ry: 0 } },
+    { x: 11.4, z: 12.4, ry: -2.18, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 6, openDoor: 'gathering', hay: { ox: -2.8, oz: 1.8 } },
     // Rear north flank framing Sân Đình behind the side walls (generous gaps!)
     { x: -17.4, z: -13.6, ry: 0.58, w: 5.2, d: 3.4, wh: 2.45, variant: 'ba-gian-tile', seed: 7 },
-    { x: 17.6, z: -13.4, ry: -0.62, w: 5.4, d: 3.4, wh: 2.4, variant: 'nha-hai-tang', seed: 8 },
+    { x: 17.6, z: -13.4, ry: -0.62, w: 5.4, d: 3.4, wh: 2.4, variant: 'nha-hai-tang', seed: 8, openDoor: 'dinner' },
     // Outer south cottages across the south ring road
     { x: -10.8, z: 24.4, ry: 2.85, w: 4.9, d: 3.2, wh: 2.3, variant: 'nha-tranh', seed: 9, hay: { ox: 3.1, oz: 0.6 } },
     { x: 10.6, z: 24.2, ry: -2.82, w: 5.1, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 10 },
@@ -747,8 +753,22 @@ export function mountTetMarketScene(
   ];
 
   const nearPlaced: Array<{ x: number; z: number }> = [];
+  const indoorActors: AnimatedIndoorActor[] = [];
   nearHouseConfigs.forEach((cfg) => {
-    const h = buildVillageHouse(mats, cfg.w, cfg.d, cfg.wh, cfg.variant, cfg.seed);
+    const h = buildVillageHouse(
+      mats,
+      cfg.w,
+      cfg.d,
+      cfg.wh,
+      cfg.variant,
+      cfg.seed,
+      cfg.openDoor
+        ? {
+            openDoor: cfg.openDoor,
+            onIndoorActors: (actors) => indoorActors.push(...actors),
+          }
+        : undefined
+    );
     const yGround = getVillageHeight(cfg.x, cfg.z);
     h.position.set(cfg.x, yGround, cfg.z);
     h.rotation.y = cfg.ry;
@@ -1458,7 +1478,7 @@ export function mountTetMarketScene(
   const villageDetails = buildVillageDetails(mats, getVillageHeight);
   scene.add(villageDetails.group);
 
-  /* ---------- Subtle Random Vietnamese Speech Bubbles (max 3 active, matched to stall goods & shopper location!) ---------- */
+  /* ---------- Subtle Random Vietnamese Speech Bubbles (max 3 active + interactive Walk mode click bubble) ---------- */
   const chatBubbles = createMarketChatBubbles(
     [
       { anchor: coHanh, kind: 'dao', label: daoSpec.label },
@@ -1470,6 +1490,75 @@ export function mountTetMarketScene(
     }))
   );
   scene.add(chatBubbles.group);
+
+  // Tag every NPC root (vendors, shoppers, crowd, villageLife & outerCorners) for Walk mode click interaction
+  coHanh.userData.npcInteraction = {
+    role: 'vendor',
+    stallKind: 'dao',
+    stallLabel: daoSpec.label,
+  } satisfies NpcInteractionMeta;
+  for (let i = 0; i < vendors.length; i++) {
+    const v = vendors[i];
+    v.group.userData.npcInteraction = {
+      role: 'vendor',
+      stallKind: v.kind,
+      stallLabel: v.label,
+    } satisfies NpcInteractionMeta;
+  }
+  for (let i = 0; i < shoppers.length; i++) {
+    shoppers[i].group.userData.npcInteraction = { role: 'shopper' } satisfies NpcInteractionMeta;
+  }
+  for (let i = 0; i < crowd.length; i++) {
+    crowd[i].group.userData.npcInteraction = { role: 'villager' } satisfies NpcInteractionMeta;
+  }
+  villageLife.peopleGroup.traverse((obj) => {
+    if (obj.userData?.limbs && !obj.userData.npcInteraction) {
+      const parentName = (obj.parent?.name ?? '').toLowerCase();
+      const isElder = parentName.includes('elder') || parentName.includes('taichi');
+      const isKid =
+        parentName.includes('kid') ||
+        (obj.scale && obj.scale.y > 0 && obj.scale.y < 0.84);
+      const isCyclist = (obj.parent?.children?.length ?? 0) >= 3 && obj.parent?.rotation && obj.parent !== villageLife.peopleGroup && obj.parent.children.length <= 8 && parentName === '';
+      obj.userData.npcInteraction = {
+        role: isElder ? 'elder' : isKid ? 'kid' : isCyclist && obj.position.y > 0.35 ? 'cyclist' : 'villager',
+      } satisfies NpcInteractionMeta;
+    }
+  });
+
+  const npcRaycastRoots: THREE.Object3D[] = [
+    coHanh,
+    ...vendors.map((v) => v.group),
+    crowdGroup,
+    villageLife.peopleGroup,
+    ...indoorActors.map((a) => a.group),
+  ];
+  const isObjectChainVisible = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (!cur.visible) return false;
+      cur = cur.parent;
+    }
+    return true;
+  };
+  const findNpcHit = (): { anchor: THREE.Object3D; meta: NpcInteractionMeta } | null => {
+    const prevFar = raycaster.far;
+    raycaster.far = 22;
+    const hits = raycaster.intersectObjects(npcRaycastRoots, true);
+    raycaster.far = prevFar;
+    for (let i = 0; i < hits.length; i++) {
+      const hitObj = hits[i].object;
+      if (!isObjectChainVisible(hitObj)) continue;
+      let cur: THREE.Object3D | null = hitObj;
+      while (cur) {
+        const meta = cur.userData?.npcInteraction as NpcInteractionMeta | undefined;
+        if (meta) {
+          return { anchor: cur, meta };
+        }
+        cur = cur.parent;
+      }
+    }
+    return null;
+  };
 
   /* ---------- Overhead Bare Tungsten Bulb Wires (Authentic Chợ Quê Tết) ---------- */
   const swayLanterns: Array<{ obj: THREE.Object3D; phase: number; baseRotZ: number }> = [];
@@ -1797,10 +1886,34 @@ export function mountTetMarketScene(
     }
   }
 
+  let marketVendorsActive = true;
+  let indoorFamilyActive = true;
+
+  function applyCrowdDensity(crowdRatio: number, shopperRatio: number) {
+    const activeCrowd = Math.round(crowd.length * Math.max(0, Math.min(1, crowdRatio)));
+    for (let i = 0; i < crowd.length; i++) {
+      crowd[i].group.visible = i < activeCrowd;
+    }
+    const activeShoppers = Math.round(shoppers.length * Math.max(0, Math.min(1, shopperRatio)));
+    for (let i = 0; i < shoppers.length; i++) {
+      shoppers[i].group.visible = i < activeShoppers;
+    }
+  }
+
   function setVillageActivities(activities: VillageActivityState) {
     const wasOpen = fireworksWindowOpen;
     fireworksWindowOpen = activities.fireworksAllowed;
+    marketVendorsActive = activities.showMarketVendors;
+    indoorFamilyActive = activities.showIndoorFamily;
+    for (let i = 0; i < vendors.length; i++) {
+      vendors[i].group.visible = marketVendorsActive;
+    }
+    coHanhAnim.group.visible = marketVendorsActive;
+    for (let i = 0; i < indoorActors.length; i++) {
+      indoorActors[i].group.visible = indoorFamilyActive;
+    }
     villageLife.setActivities(activities);
+    applyCrowdDensity(activities.marketCrowdRatio, activities.marketShopperRatio);
     if (!fireworksWindowOpen) {
       celebrationTimer = 0;
       for (let b = 0; b < fwBursts.length; b++) {
@@ -2052,12 +2165,22 @@ export function mountTetMarketScene(
     raycaster.setFromCamera(ndc, camera);
 
     // Check visible Lì xì envelopes first (higher priority)
-    const activeLixiHits = lixiHitBoxes.filter((h) => h.parent?.visible);
+    const activeLixiHits = collectVisibleLixi();
     const lixiHits = raycaster.intersectObjects(activeLixiHits, false);
     if (lixiHits.length > 0) {
       const ud = lixiHits[0].object.userData as { index: number; source: 'stall-eave' | 'basket' | 'dao-branch' };
       callbacks.onTap?.({ type: 'lixi', index: ud.index, source: ud.source });
       return;
+    }
+
+    // In Walk mode ("dạo phố"), clicking any NPC pops a speech bubble right above them
+    // (sales invite for stall vendors, friendly Tết greeting for villagers/shoppers/kids/elders)
+    if (cameraMode === 'walk') {
+      const npcHit = findNpcHit();
+      if (npcHit) {
+        chatBubbles.showInteractiveBubble(npcHit.anchor, npcHit.meta);
+        return;
+      }
     }
 
     const stallHits = raycaster.intersectObjects(hitBoxes, false);
@@ -2104,6 +2227,7 @@ export function mountTetMarketScene(
     raycaster.setFromCamera(ndc, camera);
     const hit =
       raycaster.intersectObjects(collectVisibleLixi(), false).length > 0 ||
+      (cameraMode === 'walk' && findNpcHit() !== null) ||
       raycaster.intersectObjects(landmarkHitBoxes, false).length > 0;
     if (hit !== lastHoverHit) {
       lastHoverHit = hit;
@@ -2247,6 +2371,7 @@ export function mountTetMarketScene(
       let bestYaw: number | null = null;
       for (let j = 0; j < shoppers.length; j++) {
         const sh = shoppers[j];
+        if (!sh.group.visible) continue;
         if (sh.state !== 'browsing') continue;
         const dx = sh.group.position.x - _vwp.x;
         const dz = sh.group.position.z - _vwp.z;
@@ -2263,22 +2388,28 @@ export function mountTetMarketScene(
     };
 
     // Named & extra chibi vendors performing stall-specific activities & greeting nearby shoppers
-    for (let i = 0; i < vendors.length; i++) {
-      animateVendorActivity(vendors[i], elapsed, findNearbyShopperYaw(vendors[i]));
+    if (marketVendorsActive) {
+      for (let i = 0; i < vendors.length; i++) {
+        animateVendorActivity(vendors[i], elapsed, findNearbyShopperYaw(vendors[i]));
+      }
+      animateVendorActivity(coHanhAnim, elapsed, findNearbyShopperYaw(coHanhAnim));
     }
-    animateVendorActivity(coHanhAnim, elapsed, findNearbyShopperYaw(coHanhAnim));
 
     // Living village NPCs across all surrounding houses, courtyards, roads, well, pond & hearths
     villageLife.update(elapsed, dt);
     villageDetails.update(elapsed, dt);
+    if (indoorFamilyActive) {
+      updateOpenHouseActors(indoorActors, elapsed);
+    }
 
-    // Subtle floating speech bubbles for random vendors & shoppers (matched to exact stall!)
-    chatBubbles.update(elapsed, dt, crowdGroup.visible);
+    // Subtle floating speech bubbles for random vendors & shoppers (muted at late night when market sleeps)
+    chatBubbles.update(elapsed, dt, crowdGroup.visible && marketVendorsActive);
 
     // Crowd strolling randomly across open market plaza & south avenue + shoppers visiting stalls
     if (crowdGroup.visible) {
       for (let i = 0; i < crowd.length; i++) {
         const c = crowd[i];
+        if (!c.group.visible) continue;
         const p = CROWD_PATHS[c.pathIndex];
         let roam = c.group.userData.roam as
           | { tx: number; tz: number; wait: number; speed: number; steer: SteerState }
@@ -2357,6 +2488,7 @@ export function mountTetMarketScene(
         for (let j = 0; j < crowd.length; j++) {
           if (i === j) continue;
           const o = crowd[j];
+          if (!o.group.visible) continue;
           const sdx = c.curX - o.curX;
           const sdz = c.curZ - o.curZ;
           const d2 = sdx * sdx + sdz * sdz;
@@ -2394,6 +2526,7 @@ export function mountTetMarketScene(
 
       for (let i = 0; i < shoppers.length; i++) {
         const sh = shoppers[i];
+        if (!sh.group.visible) continue;
         let steer = sh.group.userData.steer as SteerState | undefined;
         if (!steer) {
           steer = { vx: 0, vz: 0, slideSign: i % 2 === 0 ? 1 : -1, blockedTime: 0, walkTime: 0 };
@@ -2412,6 +2545,7 @@ export function mountTetMarketScene(
           for (let j = 0; j < shoppers.length; j++) {
             if (i === j) continue;
             const o = shoppers[j];
+            if (!o.group.visible) continue;
             const sdx = curX - o.group.position.x;
             const sdz = curZ - o.group.position.z;
             const d2 = sdx * sdx + sdz * sdz;
@@ -2445,6 +2579,7 @@ export function mountTetMarketScene(
               for (let m = 0; m < shoppers.length; m++) {
                 if (m === i) continue;
                 const om = shoppers[m];
+                if (!om.group.visible) continue;
                 if (om.spotIndex === candIdx) score += 2.0;
                 const dist2 = (om.targetX - cand.x) ** 2 + (om.targetZ - cand.z) ** 2;
                 if (dist2 < 1.0) score += 1.0;
@@ -2489,6 +2624,7 @@ export function mountTetMarketScene(
             for (let j = 0; j < shoppers.length; j++) {
               if (i === j) continue;
               const o = shoppers[j];
+              if (!o.group.visible) continue;
               const sdx = curX - o.group.position.x;
               const sdz = curZ - o.group.position.z;
               const d2 = sdx * sdx + sdz * sdz;
@@ -2501,6 +2637,7 @@ export function mountTetMarketScene(
             }
             for (let j = 0; j < crowd.length; j++) {
               const o = crowd[j];
+              if (!o.group.visible) continue;
               const sdx = curX - o.curX;
               const sdz = curZ - o.curZ;
               const d2 = sdx * sdx + sdz * sdz;

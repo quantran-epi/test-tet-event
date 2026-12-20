@@ -41,4 +41,23 @@ test('outer corner schedule keeps Tai Chi to early mornings, hides kites at nigh
   assert.equal(day28Afternoon.showElderTeaChat, true);
   assert.equal(day28Afternoon.showKites, true);
   assert.equal(day28Afternoon.showLanternKids, false);
+  assert.equal(day28Afternoon.showDaytimeSocial, true);
+  assert.equal(day28Afternoon.showDayFarmers, true);
+
+  const lateNight = getOuterCornerSchedule('28-tet', 22);
+  assert.equal(lateNight.showDaytimeSocial, false);
+  assert.equal(lateNight.showDayFarmers, false);
+  assert.equal(lateNight.showElderTeaChat, false);
+  assert.equal(lateNight.showYouthGreet, false);
+
+  const lunch28 = getOuterCornerSchedule('28-tet', 12);
+  assert.equal(lunch28.showDayFarmers, false);
+  assert.equal(lunch28.showDaytimeSocial, false);
+  assert.equal(lunch28.showKites, false);
+
+  const mung1Day = getOuterCornerSchedule('mung-1', 9);
+  assert.equal(mung1Day.showYouthGreet, true);
+  assert.equal(mung1Day.showDayFarmers, false);
 });
+
+

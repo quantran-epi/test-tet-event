@@ -23,6 +23,7 @@ import {
   getNextGuidedTarget,
   getSuggestedMoodForDayAndHour,
   isFireworksActiveWindow,
+  resolveRealTetSchedule,
 } from './gameplay';
 
 test('lesson completion awards XP and extra Lì Xì turns, respecting active boost', () => {
@@ -270,5 +271,123 @@ test('getActiveVillageActivities switches NPC village scenes across 28-29 Tết,
   assert.equal(getSuggestedMoodForDayAndHour('30-tet', s.simulatedHour), 'morning');
 });
 
+test('resolveRealTetSchedule maps real Vietnam date/time automatically across before, active, and rollover', () => {
+  // Dec 20, 2026 17:59 VN (10:59 UTC): 44 days before 27 Tết 2027 (02/02/2027)
+  const before = resolveRealTetSchedule(new Date('2026-12-20T10:59:00Z'));
+  assert.equal(before.year, 2027);
+  assert.equal(before.zodiacName, 'Đinh Mùi');
+  assert.equal(before.phase, 'before');
+  assert.equal(before.isEventActive, false);
+  assert.equal(before.currentDayIndex, -1);
+  assert.equal(before.daysUntilStart, 44);
+  assert.equal(before.hour, 17);
+  assert.equal(before.minute, 59);
+  assert.equal(before.dayDates[0].fullDateLabel, '02/02/2027');
+  assert.equal(before.dayDates[4].fullDateLabel, '06/02/2027'); // Mùng 1 Tết 2027
+  assert.equal(before.dayDates[7].fullDateLabel, '09/02/2027'); // Mùng 4 Tết 2027
 
+  // Before event starts, all calendar milestones remain locked
+  const preState = createInitialGameplayState(new Date('2026-12-20T10:59:00Z'));
+  assert.equal(getCalendarDayStatus(preState, 0)?.unlocked, false);
+  assert.equal(applyClaimCalendarDay(preState, '27-tet').ok, false);
+
+  // Đêm 30 Tết 2027 at 21:15 VN (14:15 UTC on Feb 5, 2027) -> active dayIndex 3, fireworks allowed
+  const eve30 = resolveRealTetSchedule(new Date('2027-02-05T14:15:00Z'));
+  assert.equal(eve30.phase, 'active');
+  assert.equal(eve30.isEventActive, true);
+  assert.equal(eve30.currentDayIndex, 3);
+  assert.equal(eve30.hour, 21);
+  assert.equal(isFireworksActiveWindow('30-tet', eve30.hour), true);
+
+  // Mùng 4 Tết 2027 ends after 09/02/2027 -> Feb 10, 2027 rolls over to Tết 2028 countdown
+  const nextYear = resolveRealTetSchedule(new Date('2027-02-10T03:00:00Z'));
+  assert.equal(nextYear.year, 2028);
+  assert.equal(nextYear.zodiacName, 'Mậu Thân');
+  assert.equal(nextYear.phase, 'before');
+  assert.equal(nextYear.dayDates[4].fullDateLabel, '26/01/2028');
+});
+
+test('real-time lighting mood follows Vietnam day/dusk/night hours cleanly', () => {
+  assert.equal(getSuggestedMoodForDayAndHour('27-tet', 5), 'night');
+  assert.equal(getSuggestedMoodForDayAndHour('27-tet', 6), 'morning');
+  assert.equal(getSuggestedMoodForDayAndHour('28-tet', 12), 'morning');
+  assert.equal(getSuggestedMoodForDayAndHour('28-tet', 15), 'morning');
+  assert.equal(getSuggestedMoodForDayAndHour('28-tet', 16), 'dusk');
+  assert.equal(getSuggestedMoodForDayAndHour('28-tet', 17), 'dusk');
+  assert.equal(getSuggestedMoodForDayAndHour('28-tet', 18), 'night');
+  assert.equal(getSuggestedMoodForDayAndHour('29-tet', 23), 'night');
+  assert.equal(getSuggestedMoodForDayAndHour('mung-1', 0), 'night');
+});
+
+test('market crowd density and NPC activities follow real-life village rhythm across Tết days and hours', () => {
+  // 29 Tết daily cycle
+  const dawn29 = getActiveVillageActivities('29-tet', 6);
+  const morning29 = getActiveVillageActivities('29-tet', 9);
+  const lunch29 = getActiveVillageActivities('29-tet', 12);
+  const afternoon29 = getActiveVillageActivities('29-tet', 15);
+  const night29 = getActiveVillageActivities('29-tet', 22);
+
+  // Early morning: mostly in the fields, lighter market than morning/afternoon
+  assert.equal(dawn29.showFieldWorkers, true);
+  assert.ok(dawn29.marketCrowdRatio < morning29.marketCrowdRatio);
+  assert.ok(dawn29.villageRoadRatio > dawn29.marketCrowdRatio);
+
+  // Midday lunch: very few people at market, farmers & kids rest at home, indoor families gathered
+  assert.ok(lunch29.marketCrowdRatio < dawn29.marketCrowdRatio);
+  assert.equal(lunch29.showFieldWorkers, false);
+  assert.equal(lunch29.showPlayingKids, false);
+  assert.equal(lunch29.showIndoorFamily, true);
+  assert.equal(lunch29.crowdLevelLabel, 'Chợ rất vắng');
+
+  // Afternoon: busiest market of the day!
+  assert.equal(afternoon29.marketCrowdRatio, 1.0);
+  assert.equal(afternoon29.marketShopperRatio, 1.0);
+  assert.ok(afternoon29.marketCrowdRatio > morning29.marketCrowdRatio);
+  assert.equal(afternoon29.showFieldWorkers, true);
+  assert.equal(afternoon29.showPlayingKids, true);
+  assert.equal(afternoon29.showMarketVendors, true);
+  assert.equal(afternoon29.crowdLevelLabel, 'Chợ chiều đông đúc');
+
+  // Late night from 22:00: market completely empty, vendors asleep, roads very quiet, families asleep
+  assert.equal(night29.marketCrowdRatio, 0);
+  assert.equal(night29.marketShopperRatio, 0);
+  assert.ok(night29.villageRoadRatio <= 0.1);
+  assert.equal(night29.showMarketVendors, false);
+  assert.equal(night29.showIndoorFamily, false);
+  assert.equal(night29.showSweepers, false);
+  assert.equal(night29.showFieldWorkers, false);
+  assert.equal(night29.showPlayingKids, false);
+  assert.equal(night29.showTeaElders, false);
+  assert.equal(night29.crowdLevelLabel, 'Chợ nghỉ đêm');
+
+  // 21:00 is still evening (not yet 22:00 night cutoff)
+  const ev21 = getActiveVillageActivities('29-tet', 21);
+  assert.ok(ev21.marketCrowdRatio > 0);
+  assert.equal(ev21.showMarketVendors, true);
+
+  // Mùng 1 taboo: no sweeping & no field work; quieter market than 29 Tết afternoon
+  const mung1Morning = getActiveVillageActivities('mung-1', 6);
+  assert.equal(mung1Morning.showSweepers, false);
+  assert.equal(mung1Morning.showFieldWorkers, false);
+  const mung1Afternoon = getActiveVillageActivities('mung-1', 15);
+  assert.ok(mung1Afternoon.marketShopperRatio < afternoon29.marketShopperRatio);
+
+  // Riêng Đêm 30 (22h-23h & Mùng 1 00-01h): nhộn nhịp nhất!
+  const eve30Peak = getActiveVillageActivities('30-tet', 22);
+  assert.equal(eve30Peak.marketCrowdRatio, 1.0);
+  assert.equal(eve30Peak.villageRoadRatio, 1.0);
+  assert.equal(eve30Peak.showMarketVendors, true);
+  assert.equal(eve30Peak.showIndoorFamily, true);
+  assert.equal(eve30Peak.giaoThuaOffering, true);
+  assert.equal(eve30Peak.watchingFireworks, true);
+  assert.equal(eve30Peak.showTeaElders, true);
+  assert.equal(eve30Peak.showPlayingKids, true);
+  assert.equal(eve30Peak.showFieldWorkers, false);
+  assert.equal(eve30Peak.crowdLevelLabel, 'Đêm 30 nhộn nhịp nhất');
+
+  // Mùng 1 01:00 still bustling for Giao Thừa, Mùng 1 02:00 market closes for sleep
+  assert.equal(getActiveVillageActivities('mung-1', 1).marketCrowdRatio, 1.0);
+  assert.equal(getActiveVillageActivities('mung-1', 2).marketCrowdRatio, 0);
+  assert.equal(getActiveVillageActivities('mung-1', 2).showPlayingKids, false);
+});
 

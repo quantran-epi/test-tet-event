@@ -15,16 +15,14 @@ import {
   applyLessonCompletion,
   applyOpenLixi,
   applyReleaseLantern,
-  applySelectSimulatedDay,
-  applySelectSimulatedHour,
   createInitialGameplayState,
   getActiveVillageActivities,
-  getDefaultHourForDay,
   getNextGuidedTarget,
   getQuestByStallIndex,
   getSuggestedMoodForDayAndHour,
-  normalizeSimulatedHour,
+  resolveRealTetSchedule,
   type GuidedTarget,
+  type RealTetSchedule,
   type TetCalendarDay,
   type TetDayId,
   type TetGameplayState,
@@ -60,34 +58,38 @@ interface LixiToast {
   tone?: 'gold' | 'warn';
 }
 
-function loadSavedGameplayState(): TetGameplayState {
+function loadSavedGameplayState(schedule: RealTetSchedule): TetGameplayState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialGameplayState();
+    if (!raw) {
+      return {
+        ...createInitialGameplayState(),
+        currentDayIndex: schedule.currentDayIndex,
+        simulatedHour: schedule.hour,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<TetGameplayState>;
     const base = createInitialGameplayState();
-    const rawDay = typeof parsed.currentDayIndex === 'number' ? Math.floor(parsed.currentDayIndex) : 0;
-    const clampedDay = Math.max(0, Math.min(TET_CALENDAR_DAYS.length - 1, rawDay));
     const validDayIds = new Set<string>(TET_CALENDAR_DAYS.map((d) => d.id));
-    const activeDay = TET_CALENDAR_DAYS[clampedDay] ?? TET_CALENDAR_DAYS[0];
-    const resolvedHour =
-      typeof parsed.simulatedHour === 'number'
-        ? normalizeSimulatedHour(parsed.simulatedHour)
-        : getDefaultHourForDay(activeDay.id);
     return {
       ...base,
       ...parsed,
       openedLixiIndices: Array.isArray(parsed.openedLixiIndices) ? parsed.openedLixiIndices : [],
       completedQuestStalls: Array.isArray(parsed.completedQuestStalls) ? parsed.completedQuestStalls : [],
       lanterns: Array.isArray(parsed.lanterns) ? parsed.lanterns : [],
-      currentDayIndex: clampedDay,
-      simulatedHour: resolvedHour,
+      // Always sync calendar day & hour from the real Vietnam clock (never stale localStorage)
+      currentDayIndex: schedule.currentDayIndex,
+      simulatedHour: schedule.hour,
       claimedDayIds: Array.isArray(parsed.claimedDayIds)
         ? (parsed.claimedDayIds.filter((id): id is TetDayId => typeof id === 'string' && validDayIds.has(id)))
         : [],
     };
   } catch {
-    return createInitialGameplayState();
+    return {
+      ...createInitialGameplayState(),
+      currentDayIndex: schedule.currentDayIndex,
+      simulatedHour: schedule.hour,
+    };
   }
 }
 
@@ -97,7 +99,11 @@ export default function App() {
   const sceneRef = useRef<TetSceneHandle | null>(null);
   const audioRef = useRef<TetAudioEngine | null>(null);
 
-  const [mood, setMood] = useState<LightingMood>('dusk');
+  const [mood, setMood] = useState<LightingMood>(() => {
+    const live = resolveRealTetSchedule();
+    const dayId = live.isEventActive ? (TET_CALENDAR_DAYS[live.currentDayIndex]?.id ?? '27-tet') : '27-tet';
+    return getSuggestedMoodForDayAndHour(dayId, live.hour);
+  });
   const [activePreset, setActivePreset] = useState('overview');
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [fireflyGuideOn, setFireflyGuideOn] = useState(true);
@@ -111,9 +117,10 @@ export default function App() {
   const [cinemaFullscreen, setCinemaFullscreen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
 
-  const [gameplay, setGameplay] = useState<TetGameplayState>(loadSavedGameplayState);
+  const [schedule, setSchedule] = useState<RealTetSchedule>(() => resolveRealTetSchedule());
+  const [gameplay, setGameplay] = useState<TetGameplayState>(() => loadSavedGameplayState(resolveRealTetSchedule()));
   const [questOpen, setQuestOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'calendar' | 'quests'>('calendar');
+  const [drawerTab, setDrawerTab] = useState<'calendar' | 'quests'>('quests');
   const [quizStallIndex, setQuizStallIndex] = useState<number | null>(null);
   const [dinhOpen, setDinhOpen] = useState(false);
   const [aoSenOpen, setAoSenOpen] = useState(false);
@@ -129,10 +136,15 @@ export default function App() {
   gameplayRef.current = gameplay;
   const cameraModeRef = useRef(cameraMode);
   cameraModeRef.current = cameraMode;
+  const manualMoodOverrideRef = useRef(false);
+  const moodRef = useRef(mood);
+  moodRef.current = mood;
 
   const guidedTarget = getNextGuidedTarget(gameplay);
-  const currentDay = TET_CALENDAR_DAYS[gameplay.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
-  const villageActivities = getActiveVillageActivities(currentDay.id, gameplay.simulatedHour);
+  const currentDay = schedule.isEventActive
+    ? (TET_CALENDAR_DAYS[schedule.currentDayIndex] ?? TET_CALENDAR_DAYS[0])
+    : null;
+  const villageActivities = getActiveVillageActivities(currentDay?.id ?? '27-tet', schedule.hour);
 
   const showToast = useCallback((toast: LixiToast) => {
     setLixiToast(toast);
@@ -141,13 +153,50 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const syncRealClock = () => {
+      const nextSchedule = resolveRealTetSchedule();
+      setSchedule(nextSchedule);
+      if (!manualMoodOverrideRef.current) {
+        const nextDayId = nextSchedule.isEventActive
+          ? (TET_CALENDAR_DAYS[nextSchedule.currentDayIndex]?.id ?? '27-tet')
+          : '27-tet';
+        const nextMood = getSuggestedMoodForDayAndHour(nextDayId, nextSchedule.hour);
+        if (nextMood !== moodRef.current) {
+          setMood(nextMood);
+          sceneRef.current?.setMood(nextMood);
+        }
+      }
+      setGameplay((prev) =>
+        prev.currentDayIndex === nextSchedule.currentDayIndex && prev.simulatedHour === nextSchedule.hour
+          ? prev
+          : {
+              ...prev,
+              currentDayIndex: nextSchedule.currentDayIndex,
+              simulatedHour: nextSchedule.hour,
+            }
+      );
+    };
+    const timer = window.setInterval(syncRealClock, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncRealClock();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(gameplay));
     } catch {
       // Ignore storage quota / privacy errors
     }
-    const dayObj = TET_CALENDAR_DAYS[gameplay.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
-    const acts = getActiveVillageActivities(dayObj.id, gameplay.simulatedHour);
+    const dayObj = schedule.isEventActive
+      ? (TET_CALENDAR_DAYS[schedule.currentDayIndex] ?? TET_CALENDAR_DAYS[0])
+      : null;
+    const acts = getActiveVillageActivities(dayObj?.id ?? '27-tet', schedule.hour);
     sceneRef.current?.setCompletedQuestStalls(gameplay.completedQuestStalls);
     sceneRef.current?.syncPondLanterns(gameplay.lanterns.length);
     sceneRef.current?.setVillageActivities(acts);
@@ -157,7 +206,7 @@ export default function App() {
       stallIndex: guidedTarget.stallIndex,
       lixiIndex: guidedTarget.lixiIndex,
     });
-  }, [gameplay, guidedTarget.kind, guidedTarget.stallIndex, guidedTarget.lixiIndex]);
+  }, [gameplay, schedule, guidedTarget.kind, guidedTarget.stallIndex, guidedTarget.lixiIndex]);
 
   useEffect(() => {
     sceneRef.current?.setFireflyGuideEnabled(fireflyGuideOn);
@@ -259,12 +308,15 @@ export default function App() {
     });
     sceneRef.current = handle;
 
-    // Hydrate saved progress, village time activities & initial firefly target onto the 3D scene immediately
+    // Hydrate saved progress, real Vietnam time activities & initial firefly target onto the 3D scene immediately
     const initial = gameplayRef.current;
-    const initDay = TET_CALENDAR_DAYS[initial.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
-    const initActs = getActiveVillageActivities(initDay.id, initial.simulatedHour);
+    const live = resolveRealTetSchedule();
+    const initDayId = live.isEventActive
+      ? (TET_CALENDAR_DAYS[live.currentDayIndex]?.id ?? '27-tet')
+      : '27-tet';
+    const initActs = getActiveVillageActivities(initDayId, live.hour);
     handle.setVillageActivities(initActs);
-    const initMood = getSuggestedMoodForDayAndHour(initDay.id, initial.simulatedHour);
+    const initMood = getSuggestedMoodForDayAndHour(initDayId, live.hour);
     setMood(initMood);
     handle.setMood(initMood);
     initial.openedLixiIndices.forEach((idx) => handle.setLixiHidden(idx, true));
@@ -345,6 +397,7 @@ export default function App() {
   };
 
   const handleSelectMood = (m: LightingMood) => {
+    manualMoodOverrideRef.current = true;
     setMood(m);
     sceneRef.current?.setMood(m);
   };
@@ -516,13 +569,23 @@ export default function App() {
   };
 
   const handleResetGameplay = () => {
-    const fresh = createInitialGameplayState();
+    const live = resolveRealTetSchedule();
+    setSchedule(live);
+    const fresh: TetGameplayState = {
+      ...createInitialGameplayState(),
+      currentDayIndex: live.currentDayIndex,
+      simulatedHour: live.hour,
+    };
     setGameplay(fresh);
     setLixiToast(null);
     sceneRef.current?.resetAllLixi();
     sceneRef.current?.setCompletedQuestStalls([]);
     sceneRef.current?.syncPondLanterns(0);
-    handleSelectMood('dusk');
+    const dayId = live.isEventActive ? (TET_CALENDAR_DAYS[live.currentDayIndex]?.id ?? '27-tet') : '27-tet';
+    const liveMood = getSuggestedMoodForDayAndHour(dayId, live.hour);
+    manualMoodOverrideRef.current = false;
+    setMood(liveMood);
+    sceneRef.current?.setMood(liveMood);
   };
 
   const handleOpenCalendar = () => {
@@ -541,40 +604,6 @@ export default function App() {
     }
     setDrawerTab('quests');
     setQuestOpen(true);
-  };
-
-  const handleSelectSimulatedDay = (dayIndex: number) => {
-    const next = applySelectSimulatedDay(gameplayRef.current, dayIndex);
-    setGameplay(next);
-    const day = TET_CALENDAR_DAYS[next.currentDayIndex];
-    if (day) {
-      const nextMood = getSuggestedMoodForDayAndHour(day.id, next.simulatedHour);
-      handleSelectMood(nextMood);
-      const nextActs = getActiveVillageActivities(day.id, next.simulatedHour);
-      showToast({
-        index: -5,
-        title: `Đang giả lập: ${day.shortLabel} (${String(next.simulatedHour).padStart(2, '0')}:00)`,
-        detail: nextActs.activityLabels.join(' · '),
-        tone: 'gold',
-      });
-    }
-  };
-
-  const handleSelectSimulatedHour = (hour: number) => {
-    const next = applySelectSimulatedHour(gameplayRef.current, hour);
-    setGameplay(next);
-    const day = TET_CALENDAR_DAYS[next.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
-    const nextMood = getSuggestedMoodForDayAndHour(day.id, next.simulatedHour);
-    handleSelectMood(nextMood);
-    const nextActs = getActiveVillageActivities(day.id, next.simulatedHour);
-    showToast({
-      index: -7,
-      title: `${day.shortLabel} · ${String(next.simulatedHour).padStart(2, '0')}:00`,
-      detail: nextActs.fireworksAllowed
-        ? 'Pháo hoa Đêm 30 đang rực sáng trên bầu trời Đình Làng!'
-        : nextActs.activityLabels.join(' · '),
-      tone: 'gold',
-    });
   };
 
   const handleClaimCalendarDay = (dayId: TetDayId) => {
@@ -645,15 +674,15 @@ export default function App() {
   const activeQuizQuest = quizStallIndex !== null ? getQuestByStallIndex(quizStallIndex) : null;
   const lixiRemaining = Math.max(0, TET_LIXI_COUNT - gameplay.openedLixiIndices.length);
 
-  const activeDay = TET_CALENDAR_DAYS[gameplay.currentDayIndex] ?? TET_CALENDAR_DAYS[0];
+  const timeLabel = `${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}`;
 
   return (
     <main
       ref={mainRef}
       className="relative h-screen w-screen overflow-hidden bg-[#0e0a19]"
       data-mood={mood}
-      data-day={activeDay.id}
-      data-hour={villageActivities.hour}
+      data-day={currentDay ? currentDay.id : schedule.phase}
+      data-hour={schedule.hour}
       data-fireworks-allowed={villageActivities.fireworksAllowed ? 'true' : 'false'}
       data-preset={activePreset}
       data-camera-mode={cameraMode}
@@ -679,7 +708,12 @@ export default function App() {
             Chợ Quê Đêm 30
           </h1>
           <p className="mt-0.5 text-xs text-[#dfd2be]" style={{ textShadow: '0 1px 10px rgba(0,0,0,0.8)' }}>
-            {activeDay.shortLabel} ({String(villageActivities.hour).padStart(2, '0')}:00) · Lì xì{' '}
+            {currentDay
+              ? `${currentDay.shortLabel} (${timeLabel})`
+              : schedule.phase === 'before'
+                ? `Tết ${schedule.year} còn ${schedule.daysUntilStart} ngày`
+                : `Tết ${schedule.year} · ${schedule.todayLabel}`}{' '}
+            · Lì xì còn{' '}
             <span className="font-mono-num text-[#f5d27b]">
               {lixiRemaining}/{TET_LIXI_COUNT}
             </span>
@@ -687,13 +721,11 @@ export default function App() {
         </header>
       )}
 
-      {/* Compact Newbie Mini Quest Tracker + Firefly Path Guide */}
+      {/* Sleek Single-Line Next-Step Guide */}
       {!cinemaFullscreen && (
         <MiniQuestCornerCard
           state={gameplay}
           guidedTarget={guidedTarget}
-          fireflyGuideOn={fireflyGuideOn}
-          onToggleFireflyGuide={() => setFireflyGuideOn((v) => !v)}
           onNavigateToTarget={handleNavigateToTarget}
           onOpenQuestDrawer={handleToggleQuestDrawer}
         />
@@ -707,7 +739,7 @@ export default function App() {
         />
       )}
 
-      {/* Top-Right Learn-and-Earn Gameplay HUD */}
+      {/* Unified Compact Top-Right Gameplay HUD */}
       {!cinemaFullscreen && (
         <TetHudBar
           state={gameplay}
@@ -715,21 +747,20 @@ export default function App() {
           drawerTab={drawerTab}
           onOpenCalendar={handleOpenCalendar}
           onToggleQuest={handleToggleQuestDrawer}
-          onOpenDinh={handleOpenDinh}
-          onOpenAoSen={handleOpenAoSen}
         />
       )}
 
-      {/* Toggleable 8-day Calendar, Sắm Tết Quest & Lesson Simulation Drawer */}
+      {/* Toggleable Event Drawer: Sắm Tết (3-step flow) & Lịch 8 ngày */}
       {!cinemaFullscreen && (
         <TetQuestDrawer
           open={questOpen}
           drawerTab={drawerTab}
           onChangeDrawerTab={setDrawerTab}
           state={gameplay}
+          schedule={schedule}
+          fireflyGuideOn={fireflyGuideOn}
+          onToggleFireflyGuide={() => setFireflyGuideOn((v) => !v)}
           onClose={() => setQuestOpen(false)}
-          onSelectDay={handleSelectSimulatedDay}
-          onSelectHour={handleSelectSimulatedHour}
           onClaimDay={handleClaimCalendarDay}
           onFocusDayAction={handleFocusDayAction}
           onCompleteLesson={handleCompleteLesson}

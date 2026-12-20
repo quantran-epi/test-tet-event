@@ -63,25 +63,38 @@ export interface OuterCornerSchedule {
   showElderTeaChat: boolean;
   showKites: boolean;
   showLanternKids: boolean;
+  showDaytimeSocial: boolean;
+  showDayFarmers: boolean;
+  showYouthGreet: boolean;
 }
 
 /**
  * Culturally authentic schedule for outer-corner activities:
  * - Dưỡng sinh / Thái cực quyền: early morning only (05:00-08:59), never Đêm 30 night.
- * - Các cụ uống trà kể chuyện Tết: daytime/afternoon/Đêm 30 night when not exercising.
+ * - Các cụ uống trà kể chuyện Tết: daytime/afternoon/evening when not exercising (rest late night).
  * - Thả diều giấy: daylight only (07:00-17:29).
- * - Trẻ em rước đèn lồng: late afternoon & night (16:00-05:59).
+ * - Trẻ em rước đèn lồng: late afternoon & evening (16:00-21:59, and until 01:59 on Giao Thừa).
+ * - Cờ tướng, đá cầu, ghế băng, gánh quà quê: active 07:00-21:59 (quiet deep night).
+ * - Nông dân đê Bắc: daylight hours 06:00-17:59.
+ * - Thanh niên chúc Tết: highlighted on Mùng 1-4 & Đêm 30 evening (plus casual daytime).
  */
 export function getOuterCornerSchedule(dayId: string, hour: number): OuterCornerSchedule {
-  const isEveNight = dayId === '30-tet' && hour >= 17;
-  const isEarlyMorning = hour >= 5 && hour < 9 && !isEveNight;
-  const isDaylight = hour >= 7 && hour < 17.5;
-  const isEveningLantern = hour >= 16 || hour < 6;
+  const isEveNight = (dayId === '30-tet' && hour >= 19) || (dayId === 'mung-1' && hour < 2);
+  const isEarlyMorning = hour >= 5 && hour < 8 && !isEveNight;
+  const isLunchBreak = hour >= 11 && hour < 14;
+  const isDaylight = hour >= 8 && hour < 17.5 && !isLunchBreak;
+  const isAwakeHours = (hour >= 7 && hour < 22 && !isLunchBreak) || isEveNight;
+  const isEveningLantern = (hour >= 16 && hour < 22) || isEveNight;
+  const isNewYearDays = dayId === 'mung-1' || dayId === 'mung-2' || dayId === 'mung-3' || dayId === 'mung-4';
+  const showDayFarmers = dayId !== 'mung-1' && ((hour >= 5 && hour < 11) || (hour >= 14 && hour < 18));
   return {
     showTaiChi: isEarlyMorning,
-    showElderTeaChat: !isEarlyMorning,
+    showElderTeaChat: !isEarlyMorning && ((hour >= 8 && hour < 22) || isEveNight),
     showKites: isDaylight,
     showLanternKids: isEveningLantern,
+    showDaytimeSocial: isAwakeHours,
+    showDayFarmers,
+    showYouthGreet: isAwakeHours && (isNewYearDays || isEveNight || hour >= 14),
   };
 }
 
@@ -129,13 +142,28 @@ export function buildOuterCornerLife(
   kitePropsGroup.name = 'outer-kite-props';
   const lanternKidsGroup = new THREE.Group();
   lanternKidsGroup.name = 'outer-lantern-kids';
+  const socialDayGroup = new THREE.Group();
+  socialDayGroup.name = 'outer-social-day';
+  const farmersDayGroup = new THREE.Group();
+  farmersDayGroup.name = 'outer-farmers-day';
+  const youthGreetGroup = new THREE.Group();
+  youthGreetGroup.name = 'outer-youth-greet';
 
-  peopleGroup.add(taiChiGroup, elderTeaPeopleGroup, kitePeopleGroup, lanternKidsGroup);
+  peopleGroup.add(
+    taiChiGroup,
+    elderTeaPeopleGroup,
+    kitePeopleGroup,
+    lanternKidsGroup,
+    socialDayGroup,
+    farmersDayGroup,
+    youthGreetGroup
+  );
   propsGroup.add(elderTeaPropsGroup, kitePropsGroup);
 
   let taiChiActive = false;
   let kiteActive = false;
   let lanternKidsActive = true;
+  let socialDayActive = true;
 
   const ownedGeos: THREE.BufferGeometry[] = [];
   const ownedMats: THREE.Material[] = [];
@@ -284,7 +312,8 @@ export function buildOuterCornerLife(
         zone.x - 0.78,
         gy + 0.04,
         zone.z,
-        Math.PI / 2
+        Math.PI / 2,
+        socialDayGroup
       );
       const eR = spawn(
         {
@@ -300,7 +329,8 @@ export function buildOuterCornerLife(
         zone.x + 0.78,
         gy + 0.04,
         zone.z,
-        -Math.PI / 2
+        -Math.PI / 2,
+        socialDayGroup
       );
       chessPlayers.push({ person: eL, phase: zIdx * 1.4 }, { person: eR, phase: zIdx * 1.4 + 2.8 });
 
@@ -316,7 +346,8 @@ export function buildOuterCornerLife(
         zone.x - 0.35,
         gy,
         zone.z - 0.72,
-        0.35
+        0.35,
+        socialDayGroup
       );
       const s2 = spawn(
         {
@@ -330,7 +361,8 @@ export function buildOuterCornerLife(
         zone.x + 0.45,
         gy,
         zone.z + 0.76,
-        -2.6
+        -2.6,
+        socialDayGroup
       );
       chatActors.push({ person: s1, baseRy: 0.35, phase: zIdx }, { person: s2, baseRy: -2.6, phase: zIdx + 1.5 });
       return;
@@ -355,7 +387,8 @@ export function buildOuterCornerLife(
           px,
           heightAt(px, pz),
           pz,
-          Math.atan2(zone.x - px, zone.z - pz)
+          Math.atan2(zone.x - px, zone.z - pz),
+          socialDayGroup
         );
         players.push(p);
       }
@@ -486,7 +519,8 @@ export function buildOuterCornerLife(
           px,
           heightAt(px, pz),
           pz,
-          ry
+          ry,
+          youthGreetGroup
         );
         youthGreeters.push({ person: p, baseRy: ry, phase: zIdx * 2.1 + i * 1.2, bow: i % 2 === 0 });
       }
@@ -600,21 +634,24 @@ export function buildOuterCornerLife(
         zone.x,
         gy + 0.02,
         zone.z - 0.58,
-        0
+        0,
+        socialDayGroup
       );
       const mom = spawn(
         { robeColor: FESTIVE_AO_DAI[0], pantsColor: 0x26202b, hat: 'bun', face: 'smile', scale: 0.94, styleSeed: 701 },
         zone.x - 0.28,
         heightAt(zone.x - 0.28, zone.z + 0.78),
         zone.z + 0.78,
-        2.9
+        2.9,
+        socialDayGroup
       );
       const child = spawn(
         { robeColor: KID_COATS[1], pantsColor: 0x262632, hat: 'twin-buns', face: 'kid', scale: 0.56, styleSeed: 702 },
         zone.x + 0.28,
         heightAt(zone.x + 0.28, zone.z + 0.74),
         zone.z + 0.74,
-        -2.9
+        -2.9,
+        socialDayGroup
       );
       snackActors.push(
         { person: vendor, baseY: gy + 0.02, phase: 0 },
@@ -645,28 +682,32 @@ export function buildOuterCornerLife(
         zone.x,
         gy + 0.08,
         zone.z - 0.42,
-        dir * 1.52
+        dir * 1.52,
+        socialDayGroup
       );
       const kid = spawn(
         { robeColor: KID_COATS[(zIdx + 2) % KID_COATS.length], pantsColor: 0x262834, seated: true, face: 'joy', scale: 0.64, styleSeed: 760 + zIdx },
         zone.x,
         gy + 0.06,
         zone.z + 0.42,
-        dir * 1.52
+        dir * 1.52,
+        socialDayGroup
       );
       const uncle = spawn(
         { robeColor: ELDER_COATS[(zIdx + 2) % ELDER_COATS.length], pantsColor: 0x202228, hat: 'non-la', scale: 0.96, styleSeed: 770 + zIdx },
         zone.x + dir * 1.1,
         heightAt(zone.x + dir * 1.1, zone.z - 0.25),
         zone.z - 0.25,
-        -dir * 1.65
+        -dir * 1.65,
+        socialDayGroup
       );
       const teen = spawn(
         { robeColor: FESTIVE_AO_DAI[(zIdx + 4) % FESTIVE_AO_DAI.length], pantsColor: 0x202430, face: 'cheerful', scale: 0.88, styleSeed: 780 + zIdx },
         zone.x + dir * 1.05,
         heightAt(zone.x + dir * 1.05, zone.z + 0.55),
         zone.z + 0.55,
-        -dir * 1.9
+        -dir * 1.9,
+        socialDayGroup
       );
       chatActors.push(
         { person: gran, baseRy: dir * 1.52, phase: zIdx },
@@ -689,14 +730,16 @@ export function buildOuterCornerLife(
         zone.x - 0.55,
         gy,
         zone.z,
-        1.45
+        1.45,
+        farmersDayGroup
       );
       const f2 = spawn(
         { robeColor: 0x3b4d37, pantsColor: 0x222026, hat: 'non-la', scarfColor: 0xd0b892, scale: 0.95, styleSeed: 810 + zIdx * 3 },
         zone.x + 0.55,
         gy,
         zone.z - 0.12,
-        -1.6
+        -1.6,
+        farmersDayGroup
       );
       chatActors.push({ person: f1, baseRy: 1.45, phase: zIdx * 1.7 }, { person: f2, baseRy: -1.6, phase: zIdx * 1.7 + 2.1 });
       return;
@@ -749,26 +792,28 @@ export function buildOuterCornerLife(
     }
 
     // 2. Shuttlecock circles (quả cầu bay qua lại giữa 3 bạn nhỏ)
-    for (let i = 0; i < shuttleCircles.length; i++) {
-      const sc = shuttleCircles[i];
-      const t = elapsed * 1.6 + sc.phase;
-      const seg = Math.floor(t) % 3;
-      const u = t - Math.floor(t);
-      const fromA = (seg / 3) * Math.PI * 2 + (i % 2) * 0.6;
-      const toA = (((seg + 1) % 3) / 3) * Math.PI * 2 + (i % 2) * 0.6;
-      const sx = THREE.MathUtils.lerp(Math.cos(fromA), Math.cos(toA), u) * (sc.radius * 0.72);
-      const sz = THREE.MathUtils.lerp(Math.sin(fromA), Math.sin(toA), u) * (sc.radius * 0.72);
-      const arc = Math.sin(u * Math.PI) * 1.25;
-      sc.shuttle.position.set(sc.cx + sx, sc.yBase + 0.38 + arc, sc.cz + sz);
-      sc.shuttle.rotation.y = elapsed * 4.5;
-      sc.shuttle.rotation.z = Math.cos(u * Math.PI) * 0.5;
-      for (let p = 0; p < sc.players.length; p++) {
-        const pl = sc.players[p];
-        const kick = p === seg ? Math.max(0, Math.sin(u * Math.PI * 2)) : 0;
-        pl.position.y = heightAt(pl.position.x, pl.position.z) + kick * 0.09;
-        const limbs = getLimbs(pl);
-        if (limbs?.armL) limbs.armL.rotation.x = -0.35 - kick * 0.4;
-        if (limbs?.armR) limbs.armR.rotation.x = -0.35 - kick * 0.4;
+    if (socialDayActive) {
+      for (let i = 0; i < shuttleCircles.length; i++) {
+        const sc = shuttleCircles[i];
+        const t = elapsed * 1.6 + sc.phase;
+        const seg = Math.floor(t) % 3;
+        const u = t - Math.floor(t);
+        const fromA = (seg / 3) * Math.PI * 2 + (i % 2) * 0.6;
+        const toA = (((seg + 1) % 3) / 3) * Math.PI * 2 + (i % 2) * 0.6;
+        const sx = THREE.MathUtils.lerp(Math.cos(fromA), Math.cos(toA), u) * (sc.radius * 0.72);
+        const sz = THREE.MathUtils.lerp(Math.sin(fromA), Math.sin(toA), u) * (sc.radius * 0.72);
+        const arc = Math.sin(u * Math.PI) * 1.25;
+        sc.shuttle.position.set(sc.cx + sx, sc.yBase + 0.38 + arc, sc.cz + sz);
+        sc.shuttle.rotation.y = elapsed * 4.5;
+        sc.shuttle.rotation.z = Math.cos(u * Math.PI) * 0.5;
+        for (let p = 0; p < sc.players.length; p++) {
+          const pl = sc.players[p];
+          const kick = p === seg ? Math.max(0, Math.sin(u * Math.PI * 2)) : 0;
+          pl.position.y = heightAt(pl.position.x, pl.position.z) + kick * 0.09;
+          const limbs = getLimbs(pl);
+          if (limbs?.armL) limbs.armL.rotation.x = -0.35 - kick * 0.4;
+          if (limbs?.armR) limbs.armR.rotation.x = -0.35 - kick * 0.4;
+        }
       }
     }
 
@@ -883,6 +928,7 @@ export function buildOuterCornerLife(
     taiChiActive = sched.showTaiChi;
     kiteActive = sched.showKites;
     lanternKidsActive = sched.showLanternKids;
+    socialDayActive = sched.showDaytimeSocial;
 
     taiChiGroup.visible = sched.showTaiChi;
     elderTeaPeopleGroup.visible = sched.showElderTeaChat;
@@ -890,6 +936,9 @@ export function buildOuterCornerLife(
     kitePeopleGroup.visible = sched.showKites;
     kitePropsGroup.visible = sched.showKites;
     lanternKidsGroup.visible = sched.showLanternKids;
+    socialDayGroup.visible = sched.showDaytimeSocial;
+    farmersDayGroup.visible = sched.showDayFarmers;
+    youthGreetGroup.visible = sched.showYouthGreet;
   }
 
   // Default matches 27 Tết 16:00 (afternoon — no morning Tai Chi!)

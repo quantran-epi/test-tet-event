@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TetMaterials } from './materials';
+import {
+  buildOpenHouseInterior,
+  type AnimatedIndoorActor,
+  type OpenHouseSceneKind,
+} from './openHouses';
 
 function seededRand(seed: number): () => number {
   let s = seed >>> 0;
@@ -1060,7 +1065,11 @@ export function buildVillageHouse(
   depth = 3.4,
   wallH = 2.45,
   variant: HouseVariant = 'ba-gian-tile',
-  seed = 1
+  seed = 1,
+  opts?: {
+    openDoor?: OpenHouseSceneKind;
+    onIndoorActors?: (actors: AnimatedIndoorActor[]) => void;
+  }
 ): THREE.Group {
   const g = new THREE.Group();
   const rand = seededRand(seed * 131 + 17);
@@ -1117,40 +1126,117 @@ export function buildVillageHouse(
   plinth.receiveShadow = true;
   g.add(plinth);
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(width, wallH, depth), wallMat);
-  body.position.y = plinthH + wallH / 2;
-  body.castShadow = true;
-  body.receiveShadow = true;
-  g.add(body);
+  const openDoor = opts?.openDoor;
+  const openW = openDoor ? Math.min(2.38, width * 0.46) : 0;
+  const openH = openDoor ? Math.min(1.88, wallH - 0.36) : 0;
+  const wallT = 0.2;
 
-  // Front wooden door
-  const doorW = variant === 'nha-tranh' ? 0.96 : 1.18;
-  const doorH = variant === 'nha-trinh-tuong' ? 1.56 : 1.78;
-  const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.08), mats.woodDark);
-  door.position.set(0, plinthH + doorH / 2, depth / 2 + 0.03);
-  g.add(door);
+  // Front wooden door dimensions (wide-open double doors when openDoor is set!)
+  const doorW = openDoor ? openW : variant === 'nha-tranh' ? 0.96 : 1.18;
+  const doorH = openDoor ? openH : variant === 'nha-trinh-tuong' ? 1.56 : 1.78;
 
-  // Warm crack / lattice transom above door
-  const transom = new THREE.Mesh(new THREE.PlaneGeometry(doorW * 0.82, 0.26), glowMat);
-  transom.position.set(0, plinthH + doorH - 0.22, depth / 2 + 0.075);
-  g.add(transom);
+  if (openDoor) {
+    // Hollow 4-sided shell so the front doorway opens into a cozy lit room while roof/attic stay 100% sealed!
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(width, wallH, wallT), wallMat);
+    backWall.position.set(0, plinthH + wallH / 2, -depth / 2 + wallT / 2);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
 
-  // Side windows (varied shape & shutter style)
-  const winOffset = width * 0.32;
-  const winW = variant === 'nha-trinh-tuong' ? 0.62 : 0.86;
+    const sideD = Math.max(0.4, depth - wallT * 2);
+    const sideWallL = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, sideD), wallMat);
+    sideWallL.position.set(-width / 2 + wallT / 2, plinthH + wallH / 2, 0);
+    sideWallL.castShadow = true;
+    sideWallL.receiveShadow = true;
+
+    const sideWallR = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, sideD), wallMat);
+    sideWallR.position.set(width / 2 - wallT / 2, plinthH + wallH / 2, 0);
+    sideWallR.castShadow = true;
+    sideWallR.receiveShadow = true;
+
+    const segW = Math.max(0.25, (width - openW) / 2);
+    const frontL = new THREE.Mesh(new THREE.BoxGeometry(segW, wallH, wallT), wallMat);
+    frontL.position.set(-openW / 2 - segW / 2, plinthH + wallH / 2, depth / 2 - wallT / 2);
+    frontL.castShadow = true;
+    frontL.receiveShadow = true;
+
+    const frontR = new THREE.Mesh(new THREE.BoxGeometry(segW, wallH, wallT), wallMat);
+    frontR.position.set(openW / 2 + segW / 2, plinthH + wallH / 2, depth / 2 - wallT / 2);
+    frontR.castShadow = true;
+    frontR.receiveShadow = true;
+
+    const lintelH = Math.max(0.22, wallH - openH);
+    const frontTop = new THREE.Mesh(new THREE.BoxGeometry(openW, lintelH, wallT), wallMat);
+    frontTop.position.set(0, plinthH + openH + lintelH / 2, depth / 2 - wallT / 2);
+    g.add(backWall, sideWallL, sideWallR, frontL, frontR, frontTop);
+
+    // Timber door jambs & top lintel frame
+    [-openW / 2, openW / 2].forEach((jx) => {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.11, openH + 0.06, wallT + 0.08), mats.woodDark);
+      jamb.position.set(jx, plinthH + openH / 2, depth / 2 - wallT / 2 + 0.01);
+      g.add(jamb);
+    });
+    const topFrame = new THREE.Mesh(new THREE.BoxGeometry(openW + 0.22, 0.11, wallT + 0.09), mats.woodDark);
+    topFrame.position.set(0, plinthH + openH + 0.02, depth / 2 - wallT / 2 + 0.01);
+    g.add(topFrame);
+
+    // Twin carved wooden doors swung wide open to invite looking inside
+    const leafW = openW * 0.44;
+    [-1, 1].forEach((side) => {
+      const hinge = new THREE.Group();
+      hinge.position.set(side * (openW / 2 - 0.02), plinthH, depth / 2 + 0.02);
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, openH - 0.04, 0.065), mats.woodDark);
+      leaf.position.set(-side * (leafW / 2), openH / 2, 0);
+      hinge.add(leaf);
+      hinge.rotation.y = side * 2.08;
+      g.add(hinge);
+    });
+
+    // Warm glowing interior family room (dinner feast or tea & chatting)
+    const interior = buildOpenHouseInterior(mats, {
+      width,
+      depth,
+      wallH,
+      plinthH,
+      sceneKind: openDoor,
+      seed,
+    });
+    g.add(interior.group);
+    opts?.onIndoorActors?.(interior.actors);
+  } else {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(width, wallH, depth), wallMat);
+    body.position.y = plinthH + wallH / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+
+    // Closed front wooden door
+    const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.08), mats.woodDark);
+    door.position.set(0, plinthH + doorH / 2, depth / 2 + 0.03);
+    g.add(door);
+
+    // Warm crack / lattice transom above door
+    const transom = new THREE.Mesh(new THREE.PlaneGeometry(doorW * 0.82, 0.26), glowMat);
+    transom.position.set(0, plinthH + doorH - 0.22, depth / 2 + 0.075);
+    g.add(transom);
+  }
+
+  // Side windows (shifted neatly outside wide doorway when openDoor is set)
+  const winW = openDoor
+    ? Math.min(0.68, Math.max(0.4, (width - openW) * 0.28))
+    : variant === 'nha-trinh-tuong'
+    ? 0.62
+    : 0.86;
   const winH = variant === 'nha-trinh-tuong' ? 0.62 : 0.8;
-  [-winOffset, winOffset].forEach((wx, idx) => {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.14, winH + 0.14, 0.09), mats.woodDark);
+  const winOffset = openDoor ? openW * 0.5 + (width - openW) * 0.28 + 0.08 : width * 0.32;
+  [-winOffset, winOffset].forEach((wx) => {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.12, winH + 0.14, 0.09), mats.woodDark);
     frame.position.set(wx, plinthH + 1.32, depth / 2 + 0.03);
-    const pane = new THREE.Mesh(
-      new THREE.PlaneGeometry(winW, winH),
-      glowMat
-    );
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), glowMat);
     pane.position.set(wx, plinthH + 1.32, depth / 2 + 0.08);
     g.add(frame, pane);
 
-    // open side shutters on terracotta & whitewash houses
-    if (variant === 'nha-gach-tran' || variant === 'nha-chu-l') {
+    // open side shutters on terracotta & whitewash houses (when closed-door)
+    if (!openDoor && (variant === 'nha-gach-tran' || variant === 'nha-chu-l')) {
       [-1, 1].forEach((s) => {
         const shutter = new THREE.Mesh(new THREE.BoxGeometry(winW * 0.45, winH, 0.05), mats.woodWarm);
         shutter.position.set(wx + s * (winW * 0.68), plinthH + 1.32, depth / 2 + 0.12);
@@ -1423,11 +1509,13 @@ export function buildVillageHouse(
   lintelBanner.position.set(0, plinthH + doorH + 0.2, depth / 2 + 0.065);
   g.add(lintelBanner);
 
-  // Lucky diamond "Phúc" medallion mounted on the front door center
-  const doorDiamond = new THREE.Mesh(decor.diamondGeo, decor.diamondMat);
-  doorDiamond.position.set(0, plinthH + doorH * 0.52, depth / 2 + 0.08);
-  doorDiamond.rotation.z = Math.PI / 4;
-  g.add(doorDiamond);
+  // Lucky diamond "Phúc" medallion mounted on closed front doors only
+  if (!openDoor) {
+    const doorDiamond = new THREE.Mesh(decor.diamondGeo, decor.diamondMat);
+    doorDiamond.position.set(0, plinthH + doorH * 0.52, depth / 2 + 0.08);
+    doorDiamond.rotation.z = Math.PI / 4;
+    g.add(doorDiamond);
+  }
 
   // Bright warm porch incandescent bulbs + subtle front-yard warm glow pool on every village house
   const porchZ = depth / 2 + (variant === 'ba-gian-tile' ? 0.92 : isThatch ? 0.62 : 0.46);
@@ -1536,25 +1624,20 @@ export function buildVillageHouse(
       fl.position.y = 0.28;
       fl.scale.set(1.05, 0.68, 1.05);
       mPot.add(pot, leaf, fl);
-      mPot.position.set(mx, 0, variant === 'ba-gian-tile' ? depth * 0.5 + 1.05 : depth * 0.5 + 0.42);
+      mPot.position.set(
+        openDoor ? Math.sign(mx) * (openW * 0.5 + 0.24) : mx,
+        0,
+        variant === 'ba-gian-tile' ? depth * 0.5 + 1.05 : depth * 0.5 + 0.42
+      );
       g.add(mPot);
     });
   }
 
-  // Soft warm golden light pool spilled onto the front yard right outside each house
-  const yardGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(width + 2.8, depth + 2.6),
-    new THREE.MeshBasicMaterial({
-      map: mats.glowDiscTex,
-      color: 0xffc870,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
+  // Soft warm golden light pool spilled onto the front yard strictly outside the doorway (shared geo/mat, zero Z-fight)
+  const yardGlow = new THREE.Mesh(decor.yardGlowGeo, decor.yardGlowMat);
+  yardGlow.scale.set(width + 1.8, 2.8, 1);
   yardGlow.rotation.x = -Math.PI / 2;
-  yardGlow.position.set(0, 0.045, depth / 2 + 1.5);
+  yardGlow.position.set(0, 0.08, depth / 2 + 1.95);
   g.add(yardGlow);
 
   return g;
@@ -2487,6 +2570,8 @@ interface HouseTetDecorAssets {
   miniPotGeo: THREE.CylinderGeometry;
   miniBushGeo: THREE.DodecahedronGeometry;
   miniBloomGeo: THREE.DodecahedronGeometry;
+  yardGlowGeo: THREE.PlaneGeometry;
+  yardGlowMat: THREE.MeshBasicMaterial;
 }
 
 const houseDecorCache = new WeakMap<TetMaterials, HouseTetDecorAssets>();
@@ -2593,6 +2678,18 @@ function getHouseTetDecorAssets(mats: TetMaterials): HouseTetDecorAssets {
   const miniPotGeo = new THREE.CylinderGeometry(0.13, 0.09, 0.18, 8);
   const miniBushGeo = new THREE.DodecahedronGeometry(0.14, 0);
   const miniBloomGeo = new THREE.DodecahedronGeometry(0.15, 0);
+  const yardGlowGeo = new THREE.PlaneGeometry(1, 1);
+  const yardGlowMat = new THREE.MeshBasicMaterial({
+    map: mats.glowDiscTex,
+    color: 0xffc870,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
 
   const assets: HouseTetDecorAssets = {
     scrollPairs,
@@ -2615,6 +2712,8 @@ function getHouseTetDecorAssets(mats: TetMaterials): HouseTetDecorAssets {
     miniPotGeo,
     miniBushGeo,
     miniBloomGeo,
+    yardGlowGeo,
+    yardGlowMat,
   };
   houseDecorCache.set(mats, assets);
   return assets;

@@ -123,15 +123,15 @@ export const GAMEPLAY_MECHANICS_SPEC: GameplaySpecSection[] = [
   {
     id: 'calendar-8-days',
     title: '6. Chuỗi sự kiện 8 ngày (27 Tết → Mùng 4) & Cơ chế Làm bù (Catch-up Grace)',
-    trigger: 'Nút Lịch Tết trên HUD (27 Tết..Mùng 4) hoặc chuyển ngày giả lập trong Drawer Nhiệm vụ.',
+    trigger: 'Tự động theo ngày thực tế múi giờ Việt Nam (Asia/Ho_Chi_Minh), hiển thị trong tab Lịch 8 ngày.',
     mechanics: [
+      'Lịch trình tự động tính theo ngày Mùng 1 Tết Nguyên Đán Việt Nam (27 Tết .. Mùng 4) bằng resolveRealTetSchedule(), không cho người chơi tự chọn ngày/giờ.',
       'Lịch trình trải dài 8 ngày hợp nhịp Tết: 27 Tết (Chọn Đào + 1 bài) · 28 Tết (Bánh Chưng & Giò Lụa) · 29 Tết (Câu Đối & Mứt) · Đêm 30 (Vào nhận thẳng Rương Lộc Giao Thừa, không cần làm bài) · Mùng 1 (Hái tối thiểu 2 bao lì xì bằng lượt sẵn có, không bắt buộc làm bài) · Mùng 2 (Khai bút Xin Chữ Đình Làng bật bùa x2 XP) · Mùng 3 (Thả ≥ 1 Hoa Đăng) · Mùng 4 (Tổng kết Hóa Vàng).',
-      'Làm bù không mất quà (Retro-claim): Người chơi bận Đêm 30 hay Mùng 1 khi đăng nhập bù vẫn thấy các ngày trước gắn nhãn "Làm bù được" và nhận đủ XP, lượt lì xì, tiền thưởng ngay khi hoàn thành.',
+      'Làm bù không mất quà (Retro-claim): Người chơi bận Đêm 30 hay Mùng 1 khi đăng nhập bù vẫn thấy các ngày trước gắn nhãn "Làm bù" và nhận đủ XP, lượt lì xì, tiền thưởng ngay khi hoàn thành.',
       'Ngưỡng Grace Mùng 4: Chỉ cần đạt ≥ 5/8 mốc ngày trước đó và hoàn thành ≥ 2 bài học là mở khóa được Đại Lộc Mùng 4 (+150 XP x buff, +3 lượt, +50.000đ).',
-      'Đồng bộ ánh sáng 3D theo ngày: 27 Tết / Mùng 1 / Mùng 2 tự chuyển sáng xuân (morning); 28–29 Tết / Mùng 3–4 chuyển hoàng hôn (dusk); Đêm 30 chuyển đêm pháo hoa (night).',
     ],
     rewardsAndSink: 'Đêm 30 và Mùng 1 hoàn toàn nhẹ nhàng không ép học bài; tổng thưởng chuỗi 8 ngày lên tới +545 XP (hoặc +1.090 XP nếu bật x2 Đình Làng), +18 lượt lì xì và +90.000đ.',
-    codeHook: 'TET_CALENDAR_DAYS · getCalendarDayStatus() · applySelectSimulatedDay() · applyClaimCalendarDay()',
+    codeHook: 'TET_CALENDAR_DAYS · resolveRealTetSchedule() · getCalendarDayStatus() · applyClaimCalendarDay()',
   },
 ];
 

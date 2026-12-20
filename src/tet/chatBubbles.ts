@@ -11,6 +11,15 @@ export interface ShopperSpeakerInput {
   getContext: () => { browsing: boolean; kind: string; label: string };
 }
 
+export type NpcInteractionRole = 'vendor' | 'shopper' | 'villager' | 'kid' | 'elder' | 'cyclist' | 'family';
+
+export interface NpcInteractionMeta {
+  role: NpcInteractionRole;
+  stallKind?: string;
+  stallLabel?: string;
+  houseScene?: 'dinner' | 'tea' | 'banh-chung' | 'gathering';
+}
+
 export interface ChatSpeaker {
   anchor: THREE.Object3D;
   kind: 'vendor' | 'shopper';
@@ -21,27 +30,28 @@ export interface ChatSpeaker {
 
 export interface ChatBubblesHandle {
   group: THREE.Group;
+  showInteractiveBubble: (anchor: THREE.Object3D, meta: NpcInteractionMeta, yOffset?: number) => string;
   update: (elapsed: number, dt: number, showShoppers: boolean) => void;
   dispose: () => void;
 }
 
 const VENDOR_LINES_BY_LABEL: Record<string, string[]> = {
-  'BÁNH CHƯNG': ['Bánh chưng xanh nóng hổi!', 'Xôi gấc đỏ dẻo thơm đây!'],
-  'GIÒ CHẢ': ['Giò lụa gói lá chuối tươi!', 'Nem rán, giò chả mới làm!'],
-  'CÂU ĐỐI': ['Cụ cho chữ Phúc, Lộc, Thọ!', 'Câu đối đỏ đón xuân sang!'],
-  'MỨT TẾT': ['Mứt gừng, mứt sen thơm lắm!', 'Hạt dưa đỏ mời bác xem!'],
-  'GÀ LUỘC': ['Gà trống thiến cúng Giao thừa!', 'Thịt đông trong veo ngon lắm!'],
-  'RAU CỦ': ['Lá dong gói bánh xanh mướt!', 'Dưa hành, củ kiệu mới về!'],
-  'ĐỒ MÃ': ['Hương vòng, nến đỏ đón xuân!', 'Đồ lễ cúng gia tiên đủ cả!'],
-  'BÁT ĐĨA': ['Gốm men lam Bát Tràng đây!', 'Ấm trà xuân đẹp lắm ạ!'],
-  'HOA ĐÀO': ['Đào Nhật Tân nở rộ đẹp quá!', 'Cành đào phai chơi Tết nha!'],
-  'ĐÈN LỒNG': ['Đèn lồng lụa đỏ đón Tết!', 'Treo đèn rước lộc đầu năm!'],
+  'BÁNH CHƯNG': ['Bánh chưng xanh nóng hổi!', 'Xôi gấc đỏ dẻo thơm đây!', 'Mời bác mua cặp bánh chưng Tết!'],
+  'GIÒ CHẢ': ['Giò lụa gói lá chuối tươi!', 'Nem rán, giò chả mới làm!', 'Ghé bác cắt khoanh giò lụa nhé!'],
+  'CÂU ĐỐI': ['Cụ cho chữ Phúc, Lộc, Thọ!', 'Câu đối đỏ đón xuân sang!', 'Con muốn xin chữ nào đầu năm?'],
+  'MỨT TẾT': ['Mứt gừng, mứt sen thơm lắm!', 'Hạt dưa đỏ mời bác xem!', 'Vào thử mứt Tết nhà cô đi!'],
+  'GÀ LUỘC': ['Gà trống thiến cúng Giao thừa!', 'Thịt đông trong veo ngon lắm!', 'Mời bác chọn con gà cúng đẹp!'],
+  'RAU CỦ': ['Lá dong gói bánh xanh mướt!', 'Dưa hành, củ kiệu mới về!', 'Mua bó lá dong về gói bánh nha!'],
+  'ĐỒ MÃ': ['Hương vòng, nến đỏ đón xuân!', 'Đồ lễ cúng gia tiên đủ cả!', 'Mời bác sắm đủ hương hoa lễ Tết!'],
+  'BÁT ĐĨA': ['Gốm men lam Bát Tràng đây!', 'Ấm trà xuân đẹp lắm ạ!', 'Mời xem bộ bát đĩa mới nhé!'],
+  'HOA ĐÀO': ['Đào Nhật Tân nở rộ đẹp quá!', 'Cành đào phai chơi Tết nha!', 'Chọn một cành đào rước lộc nhé!'],
+  'ĐÈN LỒNG': ['Đèn lồng lụa đỏ đón Tết!', 'Treo đèn rước lộc đầu năm!', 'Mời bác chọn đôi đèn lồng đẹp!'],
   'ĐÈN LỤA': ['Đèn lụa thủ công đẹp lắm!', 'Ánh đèn xuân ấm áp cả nhà!'],
-  'HOA CÚC': ['Cúc vàng rực rỡ ngày xuân!', 'Chậu cúc nở đúng Giao thừa!'],
-  'DƯA HẤU': ['Dưa hấu đỏ ngọt lịm đây!', 'Dưa tròn căng lấy lộc đầu năm!'],
-  'TÒ HE': ['Tò he nặn tay đủ màu đây!', 'Bé chọn con giống nào nào?'],
-  'LÌ XÌ': ['Bao lì xì đỏ lấy hên đi!', 'Lì xì chữ vàng may mắn lắm!'],
-  'TRÀ SEN': ['Trà sen thơm ngát mời thử!', 'Ấm trà sen đón khách xuân!'],
+  'HOA CÚC': ['Cúc vàng rực rỡ ngày xuân!', 'Chậu cúc nở đúng Giao thừa!', 'Rước chậu cúc vàng về cho tươi!'],
+  'DƯA HẤU': ['Dưa hấu đỏ ngọt lịm đây!', 'Dưa tròn căng lấy lộc đầu năm!', 'Bác chọn cho quả dưa bao đỏ nhé!'],
+  'TÒ HE': ['Tò he nặn tay đủ màu đây!', 'Bé chọn con giống nào nào?', 'Nặn cho bé con rồng vàng nhé!'],
+  'LÌ XÌ': ['Bao lì xì đỏ lấy hên đi!', 'Lì xì chữ vàng may mắn lắm!', 'Mua xấp bao lì xì mừng tuổi nhé!'],
+  'TRÀ SEN': ['Trà sen thơm ngát mời thử!', 'Ấm trà sen đón khách xuân!', 'Mời bác thưởng chén trà sen thơm!'],
   'TRÀ HOA': ['Trà hoa thơm dịu ngày Tết!', 'Mời bác thưởng chén trà xuân!'],
   'NÓN LÁ': ['Nón lá chằm tay trắng tinh!', 'Đội nón lá du xuân đẹp lắm!'],
   'BÁNH GAI': ['Bánh gai dẻo thơm mới ra lò!'],
@@ -50,7 +60,7 @@ const VENDOR_LINES_BY_LABEL: Record<string, string[]> = {
   'MỨT GỪNG': ['Mứt gừng cay ấm ngày đông!'],
   'MỨT SEN': ['Mứt sen trần ngọt thanh lắm!'],
   'BÁNH KẸO': ['Bánh kẹo Tết đủ loại đây!'],
-  'QUẤT CẢNH': ['Quất cảnh sai quả vàng ươm!', 'Chậu quất lộc lá đầy cành!'],
+  'QUẤT CẢNH': ['Quất cảnh sai quả vàng ươm!', 'Chậu quất lộc lá đầy cành!', 'Chọn cây quất đón tài lộc nào!'],
   'QUẤT XUÂN': ['Quất xuân quả mọng đỏ rực!'],
   'RƯỢU XUÂN': ['Rượu bầu nếp cái hoa vàng!'],
   'HOA MAI': ['Mai vàng nở rộ đón xuân!'],
@@ -59,7 +69,7 @@ const VENDOR_LINES_BY_LABEL: Record<string, string[]> = {
 };
 
 const VENDOR_LINES_BY_KIND: Record<string, string[]> = {
-  'banh-chung': ['Bánh chưng xanh nóng hổi!'],
+  'banh-chung': ['Bánh chưng xanh nóng hổi!', 'Mời bác mua cặp bánh chưng Tết!'],
   'gio-cha': ['Giò lụa, nem rán tươi ngon!'],
   'cau-doi': ['Cụ cho chữ Phúc, Lộc, Thọ!'],
   'banh-keo': ['Mứt Tết thơm ngon mời xem!'],
@@ -70,7 +80,10 @@ const VENDOR_LINES_BY_KIND: Record<string, string[]> = {
   dao: ['Đào Nhật Tân nở rộ đẹp quá!'],
 };
 
-const FALLBACK_VENDOR_LINES = ['Mời bác ghé xem hàng Tết!'];
+const FALLBACK_VENDOR_LINES = [
+  'Mời bác ghé xem hàng Tết nhé!',
+  'Chúc năm mới vui, vào chọn đồ nào!',
+];
 
 const SHOPPER_LINES_BY_LABEL: Record<string, string[]> = {
   'BÁNH CHƯNG': ['Lấy cháu 2 cái bánh chưng!', 'Bánh này gói kỹ quá cô ơi!'],
@@ -134,24 +147,135 @@ const SHOPPER_FALLBACK_LINES = [
   'Đồ Tết năm nay phong phú ghê!',
 ];
 
+const VILLAGER_GREETING_LINES = [
+  'Chào bạn, chúc mừng năm mới!',
+  'Năm mới bình an, vạn sự như ý!',
+  'Chợ quê Tết năm nay đông vui quá!',
+  'Nhà bạn đã gói bánh chưng chưa?',
+  'Xuân sang phát tài phát lộc nha!',
+  'Đi dạo phố Tết thích quá phải không!',
+];
+
+const KID_GREETING_LINES = [
+  'Cháu chào ạ, chúc mừng năm mới!',
+  'Tết này cháu được mặc áo mới nè!',
+  'Cháu đang đi chơi Tết vui lắm!',
+  'Cháu chúc cô chú năm mới khỏe mạnh!',
+];
+
+const ELDER_GREETING_LINES = [
+  'Chúc cháu năm mới mạnh khỏe, bình an!',
+  'Xuân sang an khang thịnh vượng nhé!',
+  'Tết đoàn viên vui vẻ nha cháu!',
+  'Sang năm mới vạn sự tốt lành con nhé!',
+];
+
+const CYCLIST_GREETING_LINES = [
+  'Chào bạn, chúc năm mới an khang!',
+  'Đạp xe đón gió xuân thích lắm!',
+  'Chúc cả nhà đón Tết ấm áp nhé!',
+];
+
+const SHOPPER_GREETING_LINES = [
+  'Chào bạn, đi sắm Tết chưa thế?',
+  'Chúc mừng năm mới nha!',
+  'Chợ Tết hôm nay nhộn nhịp ghê!',
+  'Mừng xuân mới vạn sự như ý!',
+];
+
+const FAMILY_DINNER_LINES = [
+  'Vào ăn cơm tất niên cùng gia đình nhé!',
+  'Mời bạn vào nếm bánh chưng nhà mình!',
+  'Cả nhà đang sum họp ấm cúng quá!',
+  'Chúc mừng năm mới, vào ngồi cùng đi!',
+];
+
+const FAMILY_TEA_LINES = [
+  'Mời bạn vào uống chén trà nóng!',
+  'Ngồi xuống ăn miếng mứt gừng cho ấm!',
+  'Vào nhà chơi Tết, chúc năm mới an khang!',
+  'Cả nhà đang trò chuyện đón xuân sang!',
+];
+
+const FAMILY_BANH_CHUNG_LINES = [
+  'Vào gói bánh chưng cùng nhà mình cho vui!',
+  'Lá dong tươi quá, bạn thử buộc lạt xem!',
+  'Tết mà thiếu bánh chưng xanh sao trọn vị!',
+  'Chúc năm mới vuông tròn như chiếc bánh chưng!',
+];
+
+const FAMILY_GATHERING_LINES = [
+  'Vào uống nước, cắn hạt dưa đón Tết nha!',
+  'Cả nhà đang chuẩn bị đón khách xuân sang!',
+  'Vào chơi cho đông vui, chúc phát tài phát lộc!',
+  'Ấm trà nóng mới pha, mời bạn ghé ngồi!',
+];
+
+/**
+ * Pure helper returning an authentic Vietnamese Tết greeting or sales invitation
+ * tailored to the clicked NPC's role and (for vendors) exact stall goods.
+ */
+export function pickNpcGreetingLine(
+  meta: NpcInteractionMeta,
+  seed = Math.random(),
+  excludeText?: string
+): { text: string; isVendor: boolean } {
+  let pool: string[];
+  let isVendor = false;
+
+  if (meta.role === 'vendor') {
+    isVendor = true;
+    const labelKey = (meta.stallLabel ?? '').trim().toUpperCase();
+    pool =
+      VENDOR_LINES_BY_LABEL[labelKey] ??
+      (meta.stallKind ? VENDOR_LINES_BY_KIND[meta.stallKind] : undefined) ??
+      FALLBACK_VENDOR_LINES;
+  } else if (meta.houseScene === 'dinner') {
+    pool = FAMILY_DINNER_LINES;
+  } else if (meta.houseScene === 'banh-chung') {
+    pool = FAMILY_BANH_CHUNG_LINES;
+  } else if (meta.houseScene === 'gathering') {
+    pool = FAMILY_GATHERING_LINES;
+  } else if (meta.houseScene === 'tea') {
+    pool = FAMILY_TEA_LINES;
+  } else if (meta.role === 'family') {
+    pool = FAMILY_TEA_LINES;
+  } else if (meta.role === 'shopper') {
+    pool = SHOPPER_GREETING_LINES;
+  } else if (meta.role === 'kid') {
+    pool = KID_GREETING_LINES;
+  } else if (meta.role === 'elder') {
+    pool = ELDER_GREETING_LINES;
+  } else if (meta.role === 'cyclist') {
+    pool = CYCLIST_GREETING_LINES;
+  } else {
+    pool = VILLAGER_GREETING_LINES;
+  }
+
+  const filtered = excludeText && pool.length > 1 ? pool.filter((l) => l !== excludeText) : pool;
+  const norm = Math.abs(seed % 1);
+  const idx = Math.min(filtered.length - 1, Math.floor(norm * filtered.length));
+  return { text: filtered[idx], isVendor };
+}
+
 function drawBubbleTexture(text: string, isVendor: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 144;
+  canvas.width = 576;
+  canvas.height = 148;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    ctx.font = '600 28px "Be Vietnam Pro", system-ui, -apple-system, sans-serif';
-    const textW = Math.min(440, ctx.measureText(text).width);
-    const bw = Math.max(210, textW + 58);
-    const bh = 74;
+    ctx.font = '700 25px "Be Vietnam Pro", system-ui, -apple-system, sans-serif';
+    const textW = Math.min(488, ctx.measureText(text).width);
+    const bw = Math.max(220, textW + 68);
+    const bh = 78;
     const bx = (canvas.width - bw) / 2;
     const by = 22;
     const r = 24;
 
     ctx.save();
-    ctx.shadowColor = 'rgba(20, 12, 6, 0.35)';
+    ctx.shadowColor = 'rgba(20, 12, 6, 0.42)';
     ctx.shadowBlur = 12;
     ctx.shadowOffsetY = 4;
 
@@ -170,18 +294,18 @@ function drawBubbleTexture(text: string, isVendor: boolean): THREE.CanvasTexture
     ctx.quadraticCurveTo(bx, by, bx + r, by);
     ctx.closePath();
 
-    ctx.fillStyle = isVendor ? 'rgba(255, 246, 224, 0.96)' : 'rgba(255, 255, 252, 0.96)';
+    ctx.fillStyle = isVendor ? '#fff6de' : '#ffffff';
     ctx.fill();
     ctx.restore();
 
-    ctx.strokeStyle = isVendor ? 'rgba(182, 74, 42, 0.65)' : 'rgba(94, 72, 54, 0.42)';
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = isVendor ? 'rgba(182, 64, 34, 0.85)' : 'rgba(84, 62, 44, 0.65)';
+    ctx.lineWidth = 4;
     ctx.stroke();
 
-    ctx.fillStyle = isVendor ? '#692416' : '#2d241e';
+    ctx.fillStyle = isVendor ? '#6b1f10' : '#261d17';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, by + bh / 2 + 1, bw - 34);
+    ctx.fillText(text, canvas.width / 2, by + bh / 2 + 1, bw - 38);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -201,11 +325,21 @@ interface BubbleSlot {
   lastSpeakerIdx: number;
 }
 
+interface InteractiveBubbleState {
+  sprite: THREE.Sprite;
+  anchor: THREE.Object3D | null;
+  yOffset: number;
+  age: number;
+  duration: number;
+  lastText: string;
+  active: boolean;
+}
+
 const _wp = new THREE.Vector3();
 
 /**
- * Manages at most 3 gently fading Vietnamese speech bubbles floating above random
- * market vendors (strictly matched to each vendor's stall signboard & goods!) and shoppers.
+ * Manages at most 3 gently fading ambient Vietnamese speech bubbles plus 1 dedicated
+ * interactive bubble shown immediately when the player clicks any NPC in Walk mode.
  */
 export function createMarketChatBubbles(
   vendors: VendorSpeakerInput[],
@@ -287,11 +421,73 @@ export function createMarketChatBubbles(
     };
   });
 
+  // Dedicated click-response speech bubble (pop-in bounce, crisp foreground priority)
+  const interactiveMat = new THREE.SpriteMaterial({
+    map: defaultTex,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const interactiveSprite = new THREE.Sprite(interactiveMat);
+  interactiveSprite.scale.set(2.55, 0.72, 1);
+  interactiveSprite.renderOrder = 32;
+  interactiveSprite.visible = false;
+  group.add(interactiveSprite);
+
+  const interactive: InteractiveBubbleState = {
+    sprite: interactiveSprite,
+    anchor: null,
+    yOffset: 1.72,
+    age: 0,
+    duration: 4.4,
+    lastText: '',
+    active: false,
+  };
+
+  function showInteractiveBubble(
+    anchor: THREE.Object3D,
+    meta: NpcInteractionMeta,
+    yOffset?: number
+  ): string {
+    const exclude = interactive.active && interactive.anchor === anchor ? interactive.lastText : undefined;
+    const { text, isVendor } = pickNpcGreetingLine(meta, Math.random(), exclude);
+
+    // Hide any ambient bubble currently attached to the same NPC so they never stack
+    for (let i = 0; i < slots.length; i++) {
+      if (slots[i].speaker?.anchor === anchor) {
+        slots[i].sprite.visible = false;
+        slots[i].phase = 'cooldown';
+        slots[i].speaker = null;
+        slots[i].timer = 1.8;
+      }
+    }
+
+    const mat = interactive.sprite.material as THREE.SpriteMaterial;
+    mat.map = getTex(text, isVendor);
+    mat.opacity = 0.98;
+    mat.needsUpdate = true;
+
+    interactive.anchor = anchor;
+    interactive.yOffset = yOffset ?? (isVendor ? 1.84 : meta.role === 'kid' ? 1.42 : 1.72);
+    interactive.age = 0;
+    interactive.duration = 4.4;
+    interactive.lastText = text;
+    interactive.active = true;
+    interactive.sprite.visible = true;
+
+    interactive.anchor.getWorldPosition(_wp);
+    interactive.sprite.position.set(_wp.x, _wp.y + interactive.yOffset, _wp.z);
+    interactive.sprite.scale.set(2.72 * 0.92, 0.7 * 0.92, 1);
+    return text;
+  }
+
   function pickSpeaker(slot: BubbleSlot, showShoppers: boolean): { speaker: ChatSpeaker; idx: number } | null {
     const candidates: Array<{ speaker: ChatSpeaker; idx: number }> = [];
     for (let i = 0; i < speakers.length; i++) {
       const sp = speakers[i];
       if (!showShoppers && sp.kind === 'shopper') continue;
+      if (interactive.active && interactive.anchor === sp.anchor) continue;
       if (sp.kind === 'shopper' && sp.getShopperContext && !sp.getShopperContext().browsing) continue;
       if (slot.preferredKind === 'vendor' && sp.kind !== 'vendor') continue;
       if (slot.preferredKind === 'shopper' && sp.kind !== 'shopper') continue;
@@ -305,6 +501,36 @@ export function createMarketChatBubbles(
   }
 
   function update(elapsed: number, dt: number, showShoppers: boolean) {
+    // Update interactive click-response bubble first
+    if (interactive.active) {
+      if (!interactive.anchor || !interactive.anchor.visible) {
+        interactive.active = false;
+        interactive.anchor = null;
+        interactive.sprite.visible = false;
+      } else {
+        interactive.age += dt;
+        if (interactive.age >= interactive.duration) {
+          interactive.active = false;
+          interactive.anchor = null;
+          interactive.sprite.visible = false;
+          interactiveMat.opacity = 0;
+        } else {
+          const popT = Math.min(1, interactive.age / 0.2);
+          const popScale = popT < 0.65
+            ? 0.92 + (popT / 0.65) * 0.14
+            : 1.06 - ((popT - 0.65) / 0.35) * 0.06;
+          interactive.sprite.scale.set(2.72 * popScale, 0.7 * popScale, 1);
+
+          const fadeOut = Math.min(1, (interactive.duration - interactive.age) / 0.55);
+          interactiveMat.opacity = 1.0 * fadeOut;
+
+          interactive.anchor.getWorldPosition(_wp);
+          const bob = Math.sin(elapsed * 2.8) * 0.04;
+          interactive.sprite.position.set(_wp.x, _wp.y + interactive.yOffset + bob, _wp.z);
+        }
+      }
+    }
+
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
       const mat = slot.sprite.material as THREE.SpriteMaterial;
@@ -373,7 +599,8 @@ export function createMarketChatBubbles(
     textureCache.forEach((t) => t.dispose());
     textureCache.clear();
     slots.forEach((s) => (s.sprite.material as THREE.SpriteMaterial).dispose());
+    interactiveMat.dispose();
   }
 
-  return { group, update, dispose };
+  return { group, showInteractiveBubble, update, dispose };
 }
