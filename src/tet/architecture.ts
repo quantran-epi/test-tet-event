@@ -2834,41 +2834,61 @@ export function buildBanyanTree(mats: TetMaterials): THREE.Group {
   return g;
 }
 
+const palmAssetCache = new WeakMap<
+  TetMaterials,
+  { frondGeo: THREE.PlaneGeometry; frondMatA: THREE.MeshStandardMaterial; frondMatB: THREE.MeshStandardMaterial }
+>();
+const bambooLeafGeoCache = new WeakMap<TetMaterials, THREE.DodecahedronGeometry>();
+
+function getPalmAssets(mats: TetMaterials) {
+  let cached = palmAssetCache.get(mats);
+  if (!cached) {
+    const frondGeo = new THREE.PlaneGeometry(0.42, 1.85, 2, 5);
+    frondGeo.rotateX(-Math.PI / 2);
+    frondGeo.translate(0, 0, 0.92);
+    const fpos = frondGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < fpos.count; i++) {
+      const x = fpos.getX(i);
+      const z = fpos.getZ(i);
+      const t = Math.min(1, Math.max(0, z / 1.85));
+      const taper = Math.sin(t * Math.PI) * 0.95 + 0.08 * (1 - t);
+      const archY = Math.sin(t * Math.PI * 0.85) * 0.36 - t * t * 0.65;
+      fpos.setX(i, x * taper);
+      fpos.setY(i, archY);
+    }
+    frondGeo.computeVertexNormals();
+
+    const frondMatA = mats.foliageMid.clone();
+    frondMatA.side = THREE.DoubleSide;
+    const frondMatB = mats.foliageDark.clone();
+    frondMatB.side = THREE.DoubleSide;
+    cached = { frondGeo, frondMatA, frondMatB };
+    palmAssetCache.set(mats, cached);
+  }
+  return cached;
+}
+
 /**
  * Builds slender curved areca palms (Cây Cau) with natural drooping arched fronds.
  */
-export function buildArecaPalm(mats: TetMaterials, height = 5.4, lean = 0.35): THREE.Group {
+export function buildArecaPalm(
+  mats: TetMaterials,
+  height = 5.4,
+  lean = 0.35,
+  opts?: { castShadow?: boolean }
+): THREE.Group {
   const g = new THREE.Group();
   const curve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
     new THREE.Vector3(lean * 0.35, height * 0.45, lean * 0.2),
     new THREE.Vector3(lean, height, lean * 0.3),
   ]);
-  const trunk = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.088, 7, false), mats.bambooDark);
-  trunk.castShadow = true;
+  const trunk = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.088, 6, false), mats.bambooDark);
+  trunk.castShadow = opts?.castShadow ?? true;
   g.add(trunk);
 
   const top = curve.getPoint(1);
-  // Build arched tapering palm frond geometry
-  const frondGeo = new THREE.PlaneGeometry(0.42, 1.85, 2, 7);
-  frondGeo.rotateX(-Math.PI / 2);
-  frondGeo.translate(0, 0, 0.92);
-  const fpos = frondGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < fpos.count; i++) {
-    const x = fpos.getX(i);
-    const z = fpos.getZ(i);
-    const t = Math.min(1, Math.max(0, z / 1.85));
-    const taper = Math.sin(t * Math.PI) * 0.95 + 0.08 * (1 - t);
-    const archY = Math.sin(t * Math.PI * 0.85) * 0.36 - t * t * 0.65;
-    fpos.setX(i, x * taper);
-    fpos.setY(i, archY);
-  }
-  frondGeo.computeVertexNormals();
-
-  const frondMatA = mats.foliageMid.clone();
-  frondMatA.side = THREE.DoubleSide;
-  const frondMatB = mats.foliageDark.clone();
-  frondMatB.side = THREE.DoubleSide;
+  const { frondGeo, frondMatA, frondMatB } = getPalmAssets(mats);
 
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * Math.PI * 2;
@@ -2888,7 +2908,11 @@ export function buildBambooGrove(mats: TetMaterials, seed = 1): THREE.Group {
   const g = new THREE.Group();
   const rand = seededRand(seed * 97 + 13);
   const stalkCount = 7;
-  const leafGeo = new THREE.DodecahedronGeometry(0.46, 0);
+  let leafGeo = bambooLeafGeoCache.get(mats);
+  if (!leafGeo) {
+    leafGeo = new THREE.DodecahedronGeometry(0.46, 0);
+    bambooLeafGeoCache.set(mats, leafGeo);
+  }
 
   for (let i = 0; i < stalkCount; i++) {
     const a = (i / stalkCount) * Math.PI * 2 + rand() * 0.4;
@@ -2904,7 +2928,7 @@ export function buildBambooGrove(mats: TetMaterials, seed = 1): THREE.Group {
       new THREE.Vector3(bx + leanX * 0.35, h * 0.52, bz + leanZ * 0.35),
       new THREE.Vector3(bx + leanX, h, bz + leanZ),
     ]);
-    const stalk = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.042, 6, false), mats.foliageMid);
+    const stalk = new THREE.Mesh(new THREE.TubeGeometry(curve, 6, 0.042, 5, false), mats.foliageMid);
     g.add(stalk);
 
     // airy leaf tuft at top

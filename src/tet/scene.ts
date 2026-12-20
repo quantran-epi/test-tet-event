@@ -145,6 +145,10 @@ export function mountTetMarketScene(
   renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  if (!isSoftwareGl) {
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+  }
   renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -175,7 +179,12 @@ export function mountTetMarketScene(
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(...homePreset.target);
   controls.enableDamping = !isSoftwareGl;
-  controls.dampingFactor = 0.07;
+  controls.dampingFactor = 0.14;
+  controls.screenSpacePanning = false;
+  controls.zoomSpeed = 1.65;
+  controls.panSpeed = 1.35;
+  controls.rotateSpeed = 0.85;
+  controls.zoomToCursor = true;
   controls.minDistance = 2.6;
   controls.maxDistance = 76;
   controls.maxPolarAngle = Math.PI / 2 - 0.05;
@@ -1999,6 +2008,9 @@ export function mountTetMarketScene(
     stars.visible = m.showStars;
     brightStars.visible = m.showStars;
     moonGroup.visible = m.showMoon;
+    if (!isSoftwareGl) {
+      renderer.shadowMap.needsUpdate = true;
+    }
   }
 
   /* ---------- Keyboard & Pointer Raycasting (Walk WASD + Lì xì + Stalls + Landmarks) ---------- */
@@ -2061,6 +2073,17 @@ export function mountTetMarketScene(
       callbacks.onTap?.({ type: ud.landmark });
     }
   };
+  let lastHoverRaycast = 0;
+  let lastHoverHit = false;
+  const _visibleLixiBuffer: THREE.Object3D[] = [];
+  const collectVisibleLixi = (): THREE.Object3D[] => {
+    _visibleLixiBuffer.length = 0;
+    for (let i = 0; i < lixiHitBoxes.length; i++) {
+      const h = lixiHitBoxes[i];
+      if (h.parent?.visible) _visibleLixiBuffer.push(h);
+    }
+    return _visibleLixiBuffer;
+  };
   const onPointerMove = (e: PointerEvent) => {
     if (cameraMode === 'walk' && walkDragging) {
       const dx = e.clientX - walkLastPtr.x;
@@ -2070,16 +2093,22 @@ export function mountTetMarketScene(
       walkPitch = Math.max(-0.56, Math.min(0.62, walkPitch - dy * 0.0036));
       return;
     }
-    if (isSoftwareGl) return; // keep hover raycasting super snappy on software GL
+    // Never waste CPU raycasting while dragging/orbiting/panning or on software GL
+    if (isSoftwareGl || e.buttons !== 0) return;
+    const now = performance.now();
+    if (now - lastHoverRaycast < 65) return;
+    lastHoverRaycast = now;
     const rect = renderer.domElement.getBoundingClientRect();
     ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
-    const activeLixiHits = lixiHitBoxes.filter((h) => h.parent?.visible);
     const hit =
-      raycaster.intersectObjects(activeLixiHits, false).length > 0 ||
+      raycaster.intersectObjects(collectVisibleLixi(), false).length > 0 ||
       raycaster.intersectObjects(landmarkHitBoxes, false).length > 0;
-    renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+    if (hit !== lastHoverHit) {
+      lastHoverHit = hit;
+      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+    }
   };
 
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -2104,6 +2133,7 @@ export function mountTetMarketScene(
   let disposed = false;
   let lastTime = performance.now();
   let elapsed = 0;
+  let shadowTick = 0;
 
   function afterDraw(cb: () => void) {
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -2678,16 +2708,53 @@ export function mountTetMarketScene(
         }
       }
 
+      // Effortless camera-relative keyboard panning (WASD / Arrow keys) in orbit mode
+      const panFwd =
+        (walkKeys.has('KeyW') || walkKeys.has('ArrowUp') ? 1 : 0) -
+        (walkKeys.has('KeyS') || walkKeys.has('ArrowDown') ? 1 : 0);
+      const panRight =
+        (walkKeys.has('KeyD') || walkKeys.has('ArrowRight') ? 1 : 0) -
+        (walkKeys.has('KeyA') || walkKeys.has('ArrowLeft') ? 1 : 0);
+      if (panFwd !== 0 || panRight !== 0) {
+        isTransitioning = false;
+        const camDist = camera.position.distanceTo(controls.target);
+        const speedMult = walkKeys.has('ShiftLeft') || walkKeys.has('ShiftRight') ? 1.8 : 1.0;
+        const panStep = Math.max(4.5, camDist * 0.65) * speedMult * dt;
+        const fx = controls.target.x - camera.position.x;
+        const fz = controls.target.z - camera.position.z;
+        const fLen = Math.hypot(fx, fz) || 1;
+        const nfx = fx / fLen;
+        const nfz = fz / fLen;
+        const nrx = -nfz;
+        const nrz = nfx;
+        const mvX = nfx * panFwd + nrx * panRight;
+        const mvZ = nfz * panFwd + nrz * panRight;
+        const mvLen = Math.hypot(mvX, mvZ) || 1;
+        const dx = (mvX / mvLen) * panStep;
+        const dz = (mvZ / mvLen) * panStep;
+        camera.position.x += dx;
+        camera.position.z += dz;
+        controls.target.x += dx;
+        controls.target.z += dz;
+      }
+
       controls.update();
       // Clamp OrbitControls target inside village bounds & prevent camera dipping below rolling terrain
       const targetDist = Math.hypot(controls.target.x, controls.target.z);
       if (targetDist > 52) {
         const k = 52 / targetDist;
-        controls.target.x *= k;
-        controls.target.z *= k;
+        const nx = controls.target.x * k;
+        const nz = controls.target.z * k;
+        camera.position.x += nx - controls.target.x;
+        camera.position.z += nz - controls.target.z;
+        controls.target.x = nx;
+        controls.target.z = nz;
       }
       const minCamY = getVillageHeight(camera.position.x, camera.position.z) + 0.58;
       if (camera.position.y < minCamY) camera.position.y = minCamY;
+    }
+    if (!isSoftwareGl && ++shadowTick % 6 === 0) {
+      renderer.shadowMap.needsUpdate = true;
     }
     renderer.render(scene, camera);
 
