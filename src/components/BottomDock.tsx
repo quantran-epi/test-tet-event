@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
-import { ChevronDown, ChevronUp, Code2, RotateCcw, Sparkles, Users } from 'lucide-react';
+import { ChevronDown, ChevronUp, Code2, Music, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
 import { CAMERA_PRESETS, MOOD_CONFIGS, type LightingMood } from '../tet/layout';
+import { TET_TRACKS, type TetTrackId } from '../tet/audio';
 
 interface BottomDockProps {
   collapsed: boolean;
@@ -13,6 +14,10 @@ interface BottomDockProps {
   onToggleFireworks: () => void;
   crowdVisible: boolean;
   onToggleCrowd: () => void;
+  musicOn: boolean;
+  musicTrack: TetTrackId;
+  onToggleMusic: () => void;
+  onCycleMusicTrack: () => void;
   lixiRemaining: number;
   lixiTotal: number;
   onResetLixi: () => void;
@@ -33,12 +38,17 @@ export function BottomDock({
   onToggleFireworks,
   crowdVisible,
   onToggleCrowd,
+  musicOn,
+  musicTrack,
+  onToggleMusic,
+  onCycleMusicTrack,
   lixiRemaining,
   lixiTotal,
   onResetLixi,
   onOpenHandoff,
   storyBanner,
 }: BottomDockProps) {
+  const currentTrackLabel = TET_TRACKS.find((t) => t.id === musicTrack)?.label ?? 'Đêm Xuân';
   return (
     <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 flex w-[min(1120px,96vw)] -translate-x-1/2 flex-col items-center">
       {!collapsed && storyBanner}
@@ -140,6 +150,36 @@ export function BottomDock({
                 <Users className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Khách</span>
               </button>
+
+              <div className="inline-flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={onToggleMusic}
+                  aria-pressed={musicOn}
+                  aria-label="Bật hoặc tắt nhạc Tết"
+                  title={musicOn ? 'Tắt nhạc Tết (M)' : 'Bật nhạc Tết (M)'}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    musicOn
+                      ? 'border-[#e6b85c]/45 bg-[#e6b85c]/14 text-[#f5d380]'
+                      : 'border-white/12 text-[#a89c8a] hover:text-white'
+                  }`}
+                >
+                  {musicOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                  <span className="hidden sm:inline">Nhạc Tết</span>
+                </button>
+                {musicOn && (
+                  <button
+                    type="button"
+                    onClick={onCycleMusicTrack}
+                    aria-label="Đổi bài nhạc Tết"
+                    title="Đổi bài nhạc Tết"
+                    className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-[#0d0914] px-2 py-1.5 text-[11px] font-medium text-[#e6d5b2] transition-colors hover:border-[#e6b85c]/40 hover:text-[#fff1c7] whitespace-nowrap shrink-0"
+                  >
+                    <Music className="h-3 w-3" />
+                    <span className="hidden lg:inline">{currentTrackLabel}</span>
+                  </button>
+                )}
+              </div>
 
               {lixiRemaining < lixiTotal && (
                 <button

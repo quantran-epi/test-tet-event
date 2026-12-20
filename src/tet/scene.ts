@@ -12,18 +12,44 @@ import {
 import { createTetMaterials } from './materials';
 import {
   buildArecaPalm,
+  buildBambooFence,
   buildBambooGrove,
   buildBanyanTree,
+  buildCayNeu,
   buildDinhLang,
   buildDistantHouse,
+  buildHaystack,
   buildKumquatPot,
+  buildLateriteGateArch,
+  buildLateriteWallRun,
   buildLotusPond,
+  buildPathRibbon,
   buildPeachTree,
+  buildRicePaddy,
+  buildSanDinhCourtyard,
+  buildStoneLantern,
+  buildVegetablePatch,
   buildVillageGate,
   buildVillageHouse,
+  buildVillageWell,
+  createBareBulb,
   createLantern,
+  type HouseVariant,
 } from './architecture';
-import { buildMarketStallsAndPeople, createPersonFigure } from './stalls';
+import {
+  animatePersonWalk,
+  animateVendorActivity,
+  attachVendorProp,
+  buildMarketStallsAndPeople,
+  createPersonFigure,
+  lerpAngle,
+  type StallObstacle,
+  type VendorAnim,
+} from './stalls';
+import { disposeChibiCache } from './chibi';
+import { buildVillageLife } from './villageLife';
+import { buildVillageDetails } from './villageDetails';
+import { createMarketChatBubbles } from './chatBubbles';
 
 export type SceneTapEvent =
   | { type: 'lixi'; index: number; source: 'stall-eave' | 'basket' | 'dao-branch' }
@@ -79,8 +105,8 @@ export function mountTetMarketScene(
   });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = MOOD_CONFIGS.night.exposure;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  renderer.toneMappingExposure = MOOD_CONFIGS.dusk.exposure;
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
@@ -90,7 +116,7 @@ export function mountTetMarketScene(
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const initialMood = MOOD_CONFIGS.night;
+  const initialMood = MOOD_CONFIGS.dusk;
   scene.background = new THREE.Color(initialMood.bgColor);
   scene.fog = new THREE.Fog(initialMood.fogColor, initialMood.fogNear, initialMood.fogFar);
 
@@ -115,9 +141,9 @@ export function mountTetMarketScene(
   controls.enableDamping = !isSoftwareGl;
   controls.dampingFactor = 0.07;
   controls.minDistance = 2.6;
-  controls.maxDistance = 42;
-  controls.maxPolarAngle = Math.PI / 2 - 0.06;
-  controls.minPolarAngle = 0.25;
+  controls.maxDistance = 76;
+  controls.maxPolarAngle = Math.PI / 2 - 0.05;
+  controls.minPolarAngle = 0.22;
   controls.update();
 
   const mats = createTetMaterials(renderer);
@@ -201,6 +227,7 @@ export function mountTetMarketScene(
       fog: false,
     })
   );
+  stars.visible = initialMood.showStars;
   scene.add(stars);
 
   // 260 brighter twinkling constellation stars for enchanting depth
@@ -229,6 +256,7 @@ export function mountTetMarketScene(
       fog: false,
     })
   );
+  brightStars.visible = initialMood.showStars;
   scene.add(brightStars);
 
   // Glowing Lunar New Year Moon positioned cleanly high-left, clear of Đình Làng & fireworks
@@ -251,6 +279,7 @@ export function mountTetMarketScene(
   );
   moonHalo.scale.set(22, 22, 1);
   moonGroup.add(moonDisc, moonHalo);
+  moonGroup.visible = initialMood.showMoon;
   scene.add(moonGroup);
 
   /* ---------- Lighting Rig (3-point warm/cool contrast) ---------- */
@@ -277,16 +306,17 @@ export function mountTetMarketScene(
   rimLight.position.set(10, 8, -12);
   scene.add(rimLight);
 
-  // Warm lantern point lights (capped at 4 for crisp FPS & SwiftShader efficiency)
+  // Balanced warm market & village fill PointLights (kept tight for silky 60fps PBR shading!)
   const lanternLights: THREE.PointLight[] = [];
-  const lanternLightSpots: Array<[number, number, number]> = [
-    [-2.8, 3.0, -0.4],
-    [2.6, 3.0, -0.6],
-    [0.0, 3.2, -5.8],
-    [-3.1, 2.5, 2.1],
+  const lanternLightSpots: Array<[number, number, number, number]> = [
+    [-2.8, 3.0, -0.4, 16],
+    [2.6, 3.0, -0.6, 16],
+    [0.0, 3.6, -9.2, 18],
+    [-16.8, 3.6, 1.5, 22],
+    [16.8, 3.6, 1.5, 22],
   ];
-  lanternLightSpots.forEach(([x, y, z]) => {
-    const pl = new THREE.PointLight(initialMood.lanternColor, initialMood.lanternIntensity, 13, 1.85);
+  lanternLightSpots.forEach(([x, y, z, dist]) => {
+    const pl = new THREE.PointLight(initialMood.lanternColor, initialMood.lanternIntensity, dist, 1.65);
     pl.position.set(x, y, z);
     scene.add(pl);
     lanternLights.push(pl);
@@ -297,33 +327,260 @@ export function mountTetMarketScene(
   fireLight.position.set(-3.8, 0.8, -0.1);
   scene.add(fireLight);
 
-  /* ---------- Terrain & Courtyard Paving ---------- */
-  // Outer village earth / grass extending to horizon fog
-  const outerGround = new THREE.Mesh(new THREE.CircleGeometry(96, 40), mats.grass);
+  /* ---------- Terrain & Courtyard Paving (360° Expanded Countryside) ---------- */
+  // Outer village earth / grass extending to horizon fog in ALL directions
+  const outerGround = new THREE.Mesh(new THREE.CircleGeometry(142, 48), mats.grass);
   outerGround.rotation.x = -Math.PI / 2;
   outerGround.position.y = -0.02;
   outerGround.receiveShadow = true;
   scene.add(outerGround);
 
-  // Main paved Bát Tràng brick market courtyard (expanded for 33 bustling stalls)
-  const courtyard = new THREE.Mesh(new THREE.CircleGeometry(18.0, 40), mats.courtyard);
+  // Continuous 360° rolling hillside terrain height function (wide flat valley for village & rice fields!)
+  const getVillageHeight = (x: number, z: number): number => {
+    const distCenter = Math.hypot(x * 0.9, z * 0.9);
+    if (distCenter < 34) return 0;
+    const ramp = Math.min(1, Math.max(0, (distCenter - 34) / 62));
+    // Gentle valley rising smoothly on all sides (slightly higher scenic hills north & far flanks)
+    const dirBias = z < -18 ? 1.18 : 0.72;
+    const baseRise = ramp * ramp * 7.8 * dirBias;
+    const hills =
+      (Math.sin(x * 0.065 + 0.4) * 1.45 +
+        Math.cos(z * 0.07 - x * 0.035) * 1.25 +
+        Math.sin((x + z) * 0.11) * 0.55) *
+      ramp;
+    return Math.max(0, baseRise + hills);
+  };
+
+  // Sculpted continuous hillside ground mesh centered evenly around the entire village (all 360°)
+  const hillGeo = new THREE.PlaneGeometry(240, 240, 40, 40);
+  hillGeo.rotateX(-Math.PI / 2);
+  const hPos = hillGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < hPos.count; i++) {
+    const vx = hPos.getX(i);
+    const vz = hPos.getZ(i);
+    hPos.setY(i, getVillageHeight(vx, vz) - 0.06);
+  }
+  hillGeo.computeVertexNormals();
+  const hillsideMat = new THREE.MeshStandardMaterial({
+    color: 0x2b3624,
+    roughness: 0.96,
+    metalness: 0.0,
+  });
+  const hillsideMesh = new THREE.Mesh(hillGeo, hillsideMat);
+  hillsideMesh.receiveShadow = true;
+  scene.add(hillsideMesh);
+
+  // Main paved market plaza (circular Bát Tràng brick market court)
+  const courtyard = new THREE.Mesh(new THREE.CircleGeometry(10.5, 40), mats.courtyard);
   courtyard.rotation.x = -Math.PI / 2;
-  courtyard.position.y = 0.0;
+  courtyard.position.set(0, 0.008, 0.4);
   courtyard.receiveShadow = true;
   scene.add(courtyard);
 
-  // Warm stone border ring around the courtyard
-  const borderRing = new THREE.Mesh(new THREE.RingGeometry(17.8, 18.4, 48), mats.stonePlinth);
+  const borderRing = new THREE.Mesh(new THREE.RingGeometry(10.3, 10.85, 44), mats.stonePlinth);
   borderRing.rotation.x = -Math.PI / 2;
-  borderRing.position.y = 0.015;
+  borderRing.position.set(0, 0.015, 0.4);
   scene.add(borderRing);
 
-  // South flagstone walkway leading from Cổng Tam Quan into the market
-  const walkway = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 11.4), mats.stonePlinth);
-  walkway.rotation.x = -Math.PI / 2;
-  walkway.position.set(0, 0.018, 12.2);
-  walkway.receiveShadow = true;
-  scene.add(walkway);
+  // Connected Village Road Network (Đường làng lát gạch & đường đất uốn lượn)
+  const roadPaths: Array<{
+    pts: Array<[number, number]>;
+    width: number;
+    mat: THREE.MeshStandardMaterial;
+    uvLen: number;
+    yOff?: number;
+  }> = [
+    // Main North-South brick avenue extending far south (6 o'clock!) past Cổng Làng & south hamlets
+    {
+      pts: [
+        [0, 56],
+        [0, 40],
+        [0, 28],
+        [0, 20.4],
+        [0, 16.6],
+        [0, 10.2],
+      ],
+      width: 3.4,
+      mat: mats.brickPath,
+      uvLen: 2.8,
+      yOff: 0.028,
+    },
+    // Connector brick plaza from market north edge straight to Sân Đình entrance
+    {
+      pts: [
+        [0, -4.6],
+        [0, -6.4],
+      ],
+      width: 4.4,
+      mat: mats.brickPath,
+      uvLen: 2.6,
+      yOff: 0.032,
+    },
+    // West winding village lane extending far west (9 o'clock!) past Giếng Nước, Cây Đa & paddy fields
+    {
+      pts: [
+        [-2.8, -5.8],
+        [-6.6, -5.2],
+        [-10.6, -4.8],
+        [-15.4, -5.6],
+        [-24.0, -7.2],
+        [-36.0, -5.4],
+        [-48.0, -2.5],
+        [-58.0, 1.5],
+      ],
+      width: 2.6,
+      mat: mats.dirtRoad,
+      uvLen: 3.6,
+      yOff: 0.024,
+    },
+    // East winding village lane extending far east (3 o'clock!) past Ao Sen, east hamlets & paddy fields
+    {
+      pts: [
+        [2.8, -5.8],
+        [7.4, -5.4],
+        [12.2, -5.6],
+        [16.8, -6.2],
+        [25.0, -7.0],
+        [37.0, -5.0],
+        [49.0, -2.0],
+        [58.0, 2.0],
+      ],
+      width: 2.6,
+      mat: mats.dirtRoad,
+      uvLen: 3.6,
+      yOff: 0.024,
+    },
+    // South outer village ring road linking far East & far West houses outside Cổng Tam Quan
+    {
+      pts: [
+        [-48.0, 18.0],
+        [-34.0, 17.0],
+        [-22.0, 15.8],
+        [-12.5, 18.2],
+        [0, 20.4],
+        [12.5, 18.2],
+        [22.0, 15.8],
+        [34.0, 17.0],
+        [48.0, 18.0],
+      ],
+      width: 2.4,
+      mat: mats.dirtRoad,
+      uvLen: 3.6,
+      yOff: 0.022,
+    },
+    // Far-south cross-paddy country lane linking SE & SW hamlets (6 o'clock vast fields!)
+    {
+      pts: [
+        [-42.0, 38.0],
+        [-24.0, 37.5],
+        [0, 38.0],
+        [24.0, 37.5],
+        [42.0, 38.0],
+      ],
+      width: 2.3,
+      mat: mats.dirtRoad,
+      uvLen: 3.8,
+      yOff: 0.024,
+    },
+    // West side spur linking south ring road past west cottages up to Cây Đa lane
+    {
+      pts: [
+        [-17.2, 16.2],
+        [-16.2, 7.6],
+        [-14.8, 1.2],
+        [-15.4, -5.6],
+      ],
+      width: 2.2,
+      mat: mats.dirtRoad,
+      uvLen: 3.4,
+      yOff: 0.022,
+    },
+    // East side spur linking south ring road past east cottages up to Ao Sen lane
+    {
+      pts: [
+        [17.2, 16.2],
+        [16.6, 8.2],
+        [15.8, 1.5],
+        [16.8, -6.2],
+      ],
+      width: 2.2,
+      mat: mats.dirtRoad,
+      uvLen: 3.4,
+      yOff: 0.022,
+    },
+    // Outer West scenic dike lane connecting SW hamlets, paddies & NW lane
+    {
+      pts: [
+        [-36.0, 38.0],
+        [-36.0, 18.0],
+        [-36.5, 4.0],
+        [-36.0, -5.4],
+        [-32.5, -18.5],
+      ],
+      width: 2.2,
+      mat: mats.dirtRoad,
+      uvLen: 3.6,
+      yOff: 0.024,
+    },
+    // Outer East scenic dike lane connecting SE hamlets, paddies & NE lane
+    {
+      pts: [
+        [36.0, 38.0],
+        [36.0, 18.0],
+        [36.5, 4.0],
+        [37.0, -5.0],
+        [32.5, -18.5],
+      ],
+      width: 2.2,
+      mat: mats.dirtRoad,
+      uvLen: 3.6,
+      yOff: 0.024,
+    },
+    // North back-village country lane winding behind Đình Làng into northern hills
+    {
+      pts: [
+        [-32.5, -18.5],
+        [-18.0, -20.5],
+        [-6.5, -22.0],
+        [6.5, -22.0],
+        [18.0, -20.5],
+        [32.5, -18.5],
+      ],
+      width: 2.3,
+      mat: mats.dirtRoad,
+      uvLen: 3.6,
+      yOff: 0.024,
+    },
+    // Winding hillside trail ascending into the far north hamlet terraces
+    {
+      pts: [
+        [0, -22.0],
+        [-3.5, -31.0],
+        [2.5, -42.0],
+        [-2.0, -54.0],
+        [1.5, -62.0],
+      ],
+      width: 2.2,
+      mat: mats.dirtRoad,
+      uvLen: 3.8,
+      yOff: 0.028,
+    },
+  ];
+
+  // Sample road points for house-clearance check so no house ever blocks a village road!
+  const roadSamples: Array<[number, number]> = [];
+  roadPaths.forEach((rp) => {
+    const ribbon = buildPathRibbon(rp.pts, rp.width, rp.mat, getVillageHeight, rp.yOff ?? 0.026, 30, rp.uvLen);
+    scene.add(ribbon);
+    const curve = new THREE.CatmullRomCurve3(rp.pts.map(([x, z]) => new THREE.Vector3(x, 0, z)));
+    const steps = Math.max(12, Math.ceil(curve.getLength() / 2.2));
+    for (let s = 0; s <= steps; s++) {
+      const p = curve.getPoint(s / steps);
+      roadSamples.push([p.x, p.z]);
+    }
+  });
+  const isNearRoad = (x: number, z: number, pad = 3.2): boolean =>
+    roadSamples.some(([rx, rz]) => Math.hypot(x - rx, z - rz) < pad);
 
   // Soft warm golden light pools projected onto the courtyard under lantern clusters
   const poolGeo = new THREE.PlaneGeometry(4.4, 4.4);
@@ -331,7 +588,7 @@ export function mountTetMarketScene(
   const poolMat = new THREE.MeshBasicMaterial({
     map: mats.glowDiscTex,
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.34,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
@@ -341,250 +598,398 @@ export function mountTetMarketScene(
     [0.0, -3.2],
     [-2.9, 1.4],
     [0.2, 1.2],
-    [-0.2, -6.2],
+    [0.0, -9.2],
+    [-7.5, -6.5],
   ];
   poolSpots.forEach(([px, pz]) => {
     const p = new THREE.Mesh(poolGeo, poolMat);
-    p.position.set(px, 0.025, pz);
+    p.position.set(px, 0.036, pz);
     scene.add(p);
   });
 
-  /* ---------- Village Architecture & Natural Surroundings ---------- */
-  // 1. Hero Đình Làng Bắc Bộ directly behind the market stalls
+  // Roadside stone lanterns marking path intersections for gentle evening guidance
+  [
+    [-2.3, 12.6],
+    [2.3, 12.6],
+    [-11.8, -4.0],
+    [12.4, -4.4],
+    [-14.6, 5.2],
+    [15.2, 5.2],
+  ].forEach(([lx, lz]) => {
+    const sl = buildStoneLantern(mats, 0.78);
+    sl.position.set(lx, 0, lz);
+    scene.add(sl);
+  });
+
+  /* ---------- Village Architecture: Sân Đình, Cây Đa, Giếng Nước & Diverse Homes ---------- */
+  // 1. Dedicated Sân Đình brick courtyard + Trụ Biểu + Lư Hương + Đèn Đá
+  const sanDinh = buildSanDinhCourtyard(mats);
+  sanDinh.position.set(0, 0, -10.8);
+  scene.add(sanDinh);
+
+  // 1b. Hero Đình Làng Bắc Bộ rising proudly at the north end of Sân Đình
   const dinhLang = buildDinhLang(mats);
-  dinhLang.position.set(0, 0, -9.8);
+  dinhLang.position.set(0, 0.08, -12.8);
   scene.add(dinhLang);
+
+  // 1c. Iconic Cây Nêu Ngày Tết rising gracefully on the right side of Sân Đình
+  const cayNeu = buildCayNeu(mats);
+  cayNeu.group.position.set(5.9, 0.08, -8.2);
+  cayNeu.group.rotation.y = -0.35;
+  scene.add(cayNeu.group);
 
   // 2. Southern entrance gate Cổng Tam Quan
   const gate = buildVillageGate(mats);
   gate.position.set(0, 0, 16.6);
   scene.add(gate);
 
-  // 3. Near Village Frame: 10 detailed traditional houses surrounding the expanded market
-  const nearHouseConfigs: Array<[number, number, number, number, number, number?]> = [
-    [-16.4, -7.2, 0.68, 5.4, 3.4, 2.45],
-    [16.2, -7.6, -0.65, 5.4, 3.4, 2.45],
-    [-16.8, 1.8, 1.38, 5.0, 3.2, 2.35],
-    [16.8, 4.8, -1.42, 4.8, 3.2, 2.35],
-    [-13.8, 12.8, 2.22, 5.0, 3.2, 2.4],
-    [13.8, 12.6, -2.22, 5.0, 3.2, 2.4],
-    [-19.2, -11.8, 0.42, 4.8, 3.0, 2.25],
-    [19.4, -12.0, -0.45, 4.8, 3.0, 2.25],
-    [-19.8, -2.8, 1.15, 4.6, 3.0, 2.2],
-    [19.8, -0.6, -1.18, 4.6, 3.0, 2.2],
+  // 3. Landmark "Cây Đa, Giếng Nước" ensemble beside Sân Đình west wing
+  const banyan = buildBanyanTree(mats);
+  banyan.position.set(-10.8, 0, -8.8);
+  scene.add(banyan);
+
+  const villageWell = buildVillageWell(mats);
+  villageWell.position.set(-7.5, 0, -6.5);
+  villageWell.rotation.y = 0.55;
+  scene.add(villageWell);
+
+  // 4. Village Lotus Pond (Ao Sen) on the east flank
+  const pond = buildLotusPond(mats);
+  pond.position.set(11.6, 0, -0.4);
+  scene.add(pond);
+
+  // 5. Diverse Near Village Houses — spaced cleanly along the village roads, each with unique architectural style & lot props!
+  const nearHouseConfigs: Array<{
+    x: number;
+    z: number;
+    ry: number;
+    w: number;
+    d: number;
+    wh: number;
+    variant: HouseVariant;
+    seed: number;
+    fence?: { ox: number; oz: number; len: number; ry: number };
+    hay?: { ox: number; oz: number };
+  }> = [
+    // West side facing the west lane & market
+    { x: -20.5, z: -3.2, ry: 1.42, w: 5.6, d: 3.5, wh: 2.5, variant: 'nha-hai-tang', seed: 1 },
+    { x: -20.8, z: 6.4, ry: 1.52, w: 5.2, d: 3.4, wh: 2.35, variant: 'nha-tranh', seed: 2, fence: { ox: 3.0, oz: 1.8, len: 3.6, ry: 1.52 }, hay: { ox: 2.8, oz: -1.8 } },
+    { x: -13.6, z: 12.2, ry: 2.15, w: 5.0, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 3, fence: { ox: -0.6, oz: 2.5, len: 4.0, ry: 0 } },
+    // East side facing the east lane & pond
+    { x: 20.6, z: -2.8, ry: -1.45, w: 5.4, d: 3.4, wh: 2.45, variant: 'nha-chu-l', seed: 4 },
+    { x: 21.4, z: 6.6, ry: -1.55, w: 5.2, d: 3.3, wh: 2.35, variant: 'ba-gian-tile', seed: 5, fence: { ox: 0.0, oz: 2.6, len: 4.4, ry: 0 } },
+    { x: 13.8, z: 12.4, ry: -2.18, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 6, hay: { ox: -2.8, oz: 1.8 } },
+    // Rear north flank framing Sân Đình behind the side walls (generous gaps!)
+    { x: -17.4, z: -13.6, ry: 0.58, w: 5.2, d: 3.4, wh: 2.45, variant: 'ba-gian-tile', seed: 7 },
+    { x: 17.6, z: -13.4, ry: -0.62, w: 5.4, d: 3.4, wh: 2.4, variant: 'nha-hai-tang', seed: 8 },
+    // Outer south cottages across the south ring road
+    { x: -10.8, z: 24.4, ry: 2.85, w: 4.9, d: 3.2, wh: 2.3, variant: 'nha-tranh', seed: 9, hay: { ox: 3.1, oz: 0.6 } },
+    { x: 10.6, z: 24.2, ry: -2.82, w: 5.1, d: 3.2, wh: 2.4, variant: 'nha-gach-tran', seed: 10 },
+    // Flanking cottages outside west/east roads
+    { x: -27.2, z: 1.8, ry: 1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-chu-l', seed: 11 },
+    { x: 27.6, z: 1.6, ry: -1.48, w: 4.8, d: 3.2, wh: 2.3, variant: 'nha-tranh', seed: 12 },
+    // Expanded South-West, South-East, Far-West, and Far-East homes (full 360° village!)
+    { x: -28.0, z: 22.8, ry: 3.05, w: 5.2, d: 3.3, wh: 2.35, variant: 'ba-gian-tile', seed: 13, hay: { ox: -3.2, oz: 0.5 } },
+    { x: 28.0, z: 22.8, ry: -3.05, w: 5.2, d: 3.3, wh: 2.4, variant: 'nha-hai-tang', seed: 14 },
+    { x: -9.5, z: 42.5, ry: 3.1, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-chu-l', seed: 15 },
+    { x: 9.8, z: 42.5, ry: -3.1, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-tranh', seed: 16, hay: { ox: 3.2, oz: -0.4 } },
+    { x: -42.5, z: -0.5, ry: 1.65, w: 5.2, d: 3.4, wh: 2.4, variant: 'nha-gach-tran', seed: 17 },
+    { x: 42.5, z: -0.2, ry: -1.65, w: 5.2, d: 3.4, wh: 2.4, variant: 'ba-gian-tile', seed: 18 },
+    { x: -42.5, z: 12.2, ry: 1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-trinh-tuong', seed: 19 },
+    { x: 42.5, z: 12.5, ry: -1.48, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-tranh', seed: 20 },
+    { x: -25.8, z: 42.0, ry: 3.0, w: 5.0, d: 3.2, wh: 2.35, variant: 'nha-gach-tran', seed: 21 },
+    { x: 26.2, z: 42.0, ry: -3.0, w: 5.2, d: 3.3, wh: 2.4, variant: 'nha-trinh-tuong', seed: 22 },
   ];
-  nearHouseConfigs.forEach(([hx, hz, ry, w, d, wh]) => {
-    const h = buildVillageHouse(mats, w, d, wh ?? 2.4);
-    h.position.set(hx, 0, hz);
-    h.rotation.y = ry;
+
+  const nearPlaced: Array<{ x: number; z: number }> = [];
+  nearHouseConfigs.forEach((cfg) => {
+    const h = buildVillageHouse(mats, cfg.w, cfg.d, cfg.wh, cfg.variant, cfg.seed);
+    const yGround = getVillageHeight(cfg.x, cfg.z);
+    h.position.set(cfg.x, yGround, cfg.z);
+    h.rotation.y = cfg.ry;
     scene.add(h);
+    nearPlaced.push({ x: cfg.x, z: cfg.z });
+
+    if (cfg.fence) {
+      const f = buildBambooFence(cfg.fence.len, mats);
+      const fx = cfg.x + cfg.fence.ox;
+      const fz = cfg.z + cfg.fence.oz;
+      f.position.set(fx, getVillageHeight(fx, fz), fz);
+      f.rotation.y = cfg.ry + cfg.fence.ry;
+      scene.add(f);
+    }
+    if (cfg.hay) {
+      const hy = buildHaystack(mats, 0.9);
+      const hx = cfg.x + cfg.hay.ox;
+      const hz = cfg.z + cfg.hay.oz;
+      hy.position.set(hx, getVillageHeight(hx, hz), hz);
+      scene.add(hy);
+    }
   });
 
-  // 3b. Continuous rolling hillside terrain + organic tightly clustered village hamlets (true perspective!)
-  const getVillageHeight = (x: number, z: number): number => {
-    // Keep the expanded market plaza & southern entry valley flat at y = 0
-    const distCenter = Math.hypot(x * 0.92, (z - 1.5) * 1.0);
-    if (distCenter < 19.5) return 0;
-    const ramp = Math.min(1, Math.max(0, (distCenter - 19.5) / 48));
-    const northSlope = z < -12 ? Math.min(1, (-z - 12) / 56) : 0;
-    const southOpen = z > 10 && Math.abs(x) < 12 ? 0.12 : 1.0;
-    const baseRise = (northSlope * 11.2 + ramp * ramp * 5.8) * southOpen;
-    const hills =
-      (Math.sin(x * 0.085 + 0.5) * 1.45 +
-        Math.cos(z * 0.095 - x * 0.04) * 1.2 +
-        Math.sin((x + z) * 0.14) * 0.55) *
-      ramp *
-      southOpen;
-    return Math.max(0, baseRise + hills);
-  };
-
-  // Sculpted continuous hillside ground mesh wrapping around the entire northern/east/west horizon
-  const hillGeo = new THREE.PlaneGeometry(176, 136, 48, 36);
-  hillGeo.rotateX(-Math.PI / 2);
-  const hPos = hillGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < hPos.count; i++) {
-    const vx = hPos.getX(i);
-    const vz = hPos.getZ(i) - 36;
-    hPos.setZ(i, vz);
-    hPos.setY(i, getVillageHeight(vx, vz) - 0.08);
-  }
-  hillGeo.computeVertexNormals();
-  const hillsideMat = new THREE.MeshStandardMaterial({
-    color: 0x1a281c,
-    roughness: 0.97,
-    metalness: 0.0,
+  // 5b. Household Đường Lâm laterite gate arches (cổng ngõ đá ong) along village lanes
+  [
+    { x: -17.3, z: -2.9, ry: 1.42 },
+    { x: 17.5, z: -2.6, ry: -1.45 },
+    { x: -18.0, z: 6.4, ry: 1.52 },
+  ].forEach((ga) => {
+    const arch = buildLateriteGateArch(mats);
+    arch.position.set(ga.x, getVillageHeight(ga.x, ga.z), ga.z);
+    arch.rotation.y = ga.ry;
+    scene.add(arch);
   });
-  const hillsideMesh = new THREE.Mesh(hillGeo, hillsideMat);
-  hillsideMesh.receiveShadow = true;
-  scene.add(hillsideMesh);
 
-  // Subtle deterministic PRNG for organic non-uniform Vietnamese hamlet clusters
+  // 5b2. Signature Đường Lâm mossy laterite stone lane walls (tường đá ong phủ rêu)
+  // Carefully placed outside roads, stalls, and camera spawn sightline.
+  [
+    { x: -7.8, z: 16.6, len: 5.2, ry: 0, h: 1.18 },
+    { x: 7.8, z: 16.6, len: 5.2, ry: 0, h: 1.18 },
+    { x: -14.8, z: 10.6, len: 4.8, ry: 1.52, h: 1.24 },
+    { x: 15.0, z: 10.4, len: 4.6, ry: -1.52, h: 1.24 },
+    { x: -12.8, z: -11.4, len: 4.2, ry: 0.58, h: 1.32 },
+    { x: 12.6, z: -10.8, len: 4.0, ry: -0.58, h: 1.32 },
+  ].forEach((wCfg) => {
+    const wRun = buildLateriteWallRun(wCfg.len, mats, wCfg.h, 0.34);
+    wRun.position.set(wCfg.x, getVillageHeight(wCfg.x, wCfg.z), wCfg.z);
+    wRun.rotation.y = wCfg.ry;
+    scene.add(wRun);
+  });
+
+  // 5c. Kitchen garden vegetable beds (luống rau xanh) tucked beside rural homes
+  [
+    { x: -24.2, z: 7.4, ry: 1.52 },
+    { x: 24.4, z: 6.8, ry: -1.55 },
+    { x: -11.4, z: 15.8, ry: 0.45 },
+    { x: 11.4, z: 15.8, ry: -0.45 },
+  ].forEach((vp) => {
+    const patch = buildVegetablePatch(mats, 3.0, 1.9);
+    patch.position.set(vp.x, getVillageHeight(vp.x, vp.z), vp.z);
+    patch.rotation.y = vp.ry;
+    scene.add(patch);
+  });
+
+  // 5d. Expansive reflective Northern Vietnamese rice paddy fields (ruộng đồng) wrapping all sides!
+  const paddyConfigs: Array<{ x: number; z: number; w: number; d: number; ry: number; seed: number; hay?: boolean }> = [
+    // Inner outskirts paddies
+    { x: -24.5, z: 10.6, w: 7.8, d: 5.2, ry: 0.08, seed: 1, hay: true },
+    { x: 25.0, z: 10.2, w: 7.8, d: 5.2, ry: -0.06, seed: 2, hay: true },
+    { x: -6.8, z: 26.8, w: 8.6, d: 5.0, ry: 0.04, seed: 3 },
+    { x: 6.8, z: 26.8, w: 8.6, d: 5.0, ry: -0.04, seed: 4 },
+    // South vast rice fields (6 o'clock flanking main avenue!)
+    { x: -12.2, z: 31.8, w: 11.4, d: 6.8, ry: 0.02, seed: 5, hay: true },
+    { x: 12.2, z: 31.8, w: 11.4, d: 6.8, ry: -0.02, seed: 6 },
+    { x: -24.8, z: 31.2, w: 10.8, d: 6.8, ry: 0.04, seed: 7 },
+    { x: 24.8, z: 31.2, w: 10.8, d: 6.8, ry: -0.04, seed: 8, hay: true },
+    { x: -14.0, z: 50.0, w: 12.6, d: 7.4, ry: 0.01, seed: 9 },
+    { x: 14.0, z: 50.0, w: 12.6, d: 7.4, ry: -0.01, seed: 10 },
+    // West vast rice fields (9 o'clock!)
+    { x: -45.5, z: 5.8, w: 11.2, d: 6.8, ry: 0.06, seed: 11, hay: true },
+    { x: -46.8, z: 25.0, w: 11.6, d: 7.2, ry: 0.03, seed: 12 },
+    { x: -29.8, z: 6.2, w: 8.8, d: 5.6, ry: 0.04, seed: 13 },
+    { x: -47.2, z: -12.2, w: 11.0, d: 6.8, ry: -0.04, seed: 14, hay: true },
+    // East vast rice fields (3 o'clock!)
+    { x: 45.5, z: 5.8, w: 11.2, d: 6.8, ry: -0.06, seed: 15, hay: true },
+    { x: 46.8, z: 25.0, w: 11.6, d: 7.2, ry: -0.03, seed: 16 },
+    { x: 29.8, z: 6.2, w: 8.8, d: 5.6, ry: -0.04, seed: 17 },
+    { x: 47.2, z: -12.2, w: 11.0, d: 6.8, ry: 0.04, seed: 18, hay: true },
+    // Outer NW & NE valley basins
+    { x: -28.0, z: -14.2, w: 8.2, d: 5.2, ry: 0.08, seed: 19 },
+    { x: 28.0, z: -14.2, w: 8.2, d: 5.2, ry: -0.08, seed: 20 },
+  ];
+  paddyConfigs.forEach((rp) => {
+    const paddy = buildRicePaddy(mats, rp.w, rp.d, rp.seed);
+    paddy.position.set(rp.x, getVillageHeight(rp.x, rp.z), rp.z);
+    paddy.rotation.y = rp.ry;
+    scene.add(paddy);
+    if (rp.hay) {
+      const hy = buildHaystack(mats, 0.92);
+      const hx = rp.x + (rp.x < 0 ? rp.w * 0.52 : -rp.w * 0.52);
+      const hz = rp.z - rp.d * 0.42;
+      hy.position.set(hx, getVillageHeight(hx, hz), hz);
+      scene.add(hy);
+    }
+  });
+
+  // 6. Mid-ground & Distant Rolling Hillside Hamlets — spaced apart with varied styles, walls, roofs & gardens!
   let seed = 20250129;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 
-  const distantWallMats = [
-    new THREE.MeshStandardMaterial({ color: 0x917a5e, roughness: 0.92, metalness: 0.0 }),
-    new THREE.MeshStandardMaterial({ color: 0x725f51, roughness: 0.94, metalness: 0.0 }),
-    new THREE.MeshStandardMaterial({ color: 0x524852, roughness: 0.95, metalness: 0.0 }),
-    new THREE.MeshStandardMaterial({ color: 0x3b3847, roughness: 0.96, metalness: 0.0 }),
+  const distantWallPalette = [
+    mats.plasterWall,
+    mats.wallWhitewash,
+    mats.wallTerracotta,
+    mats.wallEarth,
+    mats.wallSage,
   ];
-  const winGlowNear = new THREE.MeshBasicMaterial({ color: 0xffc86a });
-  const winGlowMid = new THREE.MeshBasicMaterial({ color: 0xffb352 });
-  const winGlowFar = new THREE.MeshBasicMaterial({ color: 0xe69f48 });
-  const ridgeFoliageMat = new THREE.MeshStandardMaterial({ color: 0x192e1f, roughness: 0.94 });
+  const distantRoofPalette = [
+    mats.tileRoof,
+    mats.tileRoofMoss,
+    mats.tileRoofSlate,
+    mats.thatch,
+  ];
+  const distantStyles: Array<'tile' | 'thatch' | 'gable' | 'loft'> = ['tile', 'thatch', 'gable', 'loft'];
 
-  // 18 organic hamlet clusters (xóm làng) packed tightly with overlapping eaves & narrow alleys!
-  // Perspective shrinks them naturally from near (z ≈ -16) to far horizon (z ≈ -76)
+  const winGlowNear = new THREE.MeshBasicMaterial({ color: 0xffdf99 });
+  const winGlowMid = new THREE.MeshBasicMaterial({ color: 0xffce73 });
+  const winGlowFar = new THREE.MeshBasicMaterial({ color: 0xffbc5a });
+  const ridgeFoliageMat = new THREE.MeshStandardMaterial({ color: 0x1e3523, roughness: 0.94 });
+
+  // Spread-out hamlet neighborhoods wrapping ALL 360° around the village (12h, 3h, 6h, 9h + diagonals!)
   const hamlets: Array<{ cx: number; cz: number; count: number; spreadX: number; spreadZ: number }> = [
-    // Close behind Đình Làng & flanking wings (dense overlapping rooftops!)
-    { cx: -11.5, cz: -17.5, count: 5, spreadX: 6.5, spreadZ: 4.2 },
-    { cx: 11.2, cz: -18.0, count: 5, spreadX: 6.5, spreadZ: 4.0 },
-    { cx: -24.0, cz: -14.5, count: 6, spreadX: 7.5, spreadZ: 5.5 },
-    { cx: 24.5, cz: -14.0, count: 6, spreadX: 7.5, spreadZ: 5.5 },
-    { cx: -1.2, cz: -23.5, count: 6, spreadX: 8.5, spreadZ: 4.6 },
-    // Mid-distance sweeping valley hamlets
-    { cx: -20.0, cz: -28.5, count: 7, spreadX: 9.0, spreadZ: 6.0 },
-    { cx: 18.5, cz: -29.0, count: 7, spreadX: 9.0, spreadZ: 6.0 },
-    { cx: -35.5, cz: -24.0, count: 5, spreadX: 8.0, spreadZ: 6.0 },
-    { cx: 36.0, cz: -24.5, count: 5, spreadX: 8.0, spreadZ: 6.0 },
-    { cx: -4.5, cz: -36.5, count: 7, spreadX: 10.0, spreadZ: 6.5 },
-    { cx: 12.0, cz: -40.0, count: 6, spreadX: 8.5, spreadZ: 6.0 },
-    { cx: -25.5, cz: -43.0, count: 6, spreadX: 9.0, spreadZ: 6.0 },
-    // Far receding hillside clusters dissolving softly toward the starry horizon
-    { cx: -14.0, cz: -54.0, count: 7, spreadX: 11.0, spreadZ: 7.0 },
-    { cx: 8.5, cz: -56.5, count: 7, spreadX: 11.5, spreadZ: 7.0 },
-    { cx: 30.0, cz: -50.5, count: 5, spreadX: 9.5, spreadZ: 6.5 },
-    { cx: -36.0, cz: -50.0, count: 5, spreadX: 9.5, spreadZ: 6.5 },
-    { cx: -2.0, cz: -69.0, count: 6, spreadX: 14.0, spreadZ: 6.0 },
-    { cx: 22.0, cz: -68.0, count: 5, spreadX: 12.0, spreadZ: 6.0 },
+    // North (12h)
+    { cx: -16.5, cz: -27.5, count: 4, spreadX: 9.0, spreadZ: 6.0 },
+    { cx: 16.0, cz: -28.0, count: 4, spreadX: 9.0, spreadZ: 6.0 },
+    { cx: -2.0, cz: -34.0, count: 4, spreadX: 11.0, spreadZ: 6.5 },
+    { cx: -28.0, cz: -36.5, count: 4, spreadX: 10.0, spreadZ: 7.0 },
+    { cx: 28.0, cz: -37.0, count: 4, spreadX: 10.0, spreadZ: 7.0 },
+    { cx: -14.0, cz: -46.5, count: 4, spreadX: 12.0, spreadZ: 7.5 },
+    { cx: 14.5, cz: -47.0, count: 4, spreadX: 12.0, spreadZ: 7.5 },
+    { cx: 0.0, cz: -58.5, count: 4, spreadX: 14.0, spreadZ: 6.5 },
+    // West (9h) & NW/SW
+    { cx: -35.0, cz: -19.5, count: 4, spreadX: 9.5, spreadZ: 7.5 },
+    { cx: -52.0, cz: -4.0, count: 5, spreadX: 9.5, spreadZ: 10.0 },
+    { cx: -58.0, cz: 14.0, count: 5, spreadX: 9.0, spreadZ: 10.5 },
+    { cx: -46.0, cz: 36.0, count: 4, spreadX: 10.0, spreadZ: 8.5 },
+    { cx: -60.0, cz: -24.0, count: 4, spreadX: 10.0, spreadZ: 8.5 },
+    // East (3h) & NE/SE
+    { cx: 35.5, cz: -19.0, count: 4, spreadX: 9.5, spreadZ: 7.5 },
+    { cx: 52.0, cz: -4.0, count: 5, spreadX: 9.5, spreadZ: 10.0 },
+    { cx: 58.0, cz: 14.0, count: 5, spreadX: 9.0, spreadZ: 10.5 },
+    { cx: 46.0, cz: 36.0, count: 4, spreadX: 10.0, spreadZ: 8.5 },
+    { cx: 60.0, cz: -24.0, count: 4, spreadX: 10.0, spreadZ: 8.5 },
+    // South (6h)
+    { cx: -28.0, cz: 50.0, count: 4, spreadX: 11.0, spreadZ: 7.5 },
+    { cx: 28.0, cz: 50.0, count: 4, spreadX: 11.0, spreadZ: 7.5 },
+    { cx: -12.0, cz: 61.0, count: 4, spreadX: 11.0, spreadZ: 6.5 },
+    { cx: 12.0, cz: 61.0, count: 4, spreadX: 11.0, spreadZ: 6.5 },
   ];
 
-  const placedHouses: Array<{ x: number; z: number; r: number }> = [];
+  const placedHouses: Array<{ x: number; z: number }> = [...nearPlaced];
   hamlets.forEach((hCluster) => {
     for (let i = 0; i < hCluster.count; i++) {
       let hx = 0;
       let hz = 0;
       let ok = false;
-      // Tightly pack cottages side-by-side in natural groups (preventing exact overlaps while allowing snug eaves!)
-      for (let attempt = 0; attempt < 12; attempt++) {
+      for (let attempt = 0; attempt < 18; attempt++) {
         const ang = rand() * Math.PI * 2;
-        const rad = Math.pow(rand(), 0.72); // denser toward hamlet core
+        const rad = 0.25 + Math.pow(rand(), 0.75) * 0.75;
         hx = hCluster.cx + Math.cos(ang) * hCluster.spreadX * rad;
         hz = hCluster.cz + Math.sin(ang) * hCluster.spreadZ * rad;
-        // Keep clear of central Đình Làng & front courtyard
-        if (Math.hypot(hx * 0.95, hz - 1) < 15.8) continue;
-        const tooClose = placedHouses.some((p) => Math.hypot(p.x - hx, p.z - hz) < 3.9);
+        // Keep completely clear of central market, Sân Đình, Cây Đa & Giếng Nước
+        if (Math.hypot(hx * 0.9, hz + 2) < 22.5) continue;
+        // Keep clear of winding village roads
+        if (isNearRoad(hx, hz, 3.6)) continue;
+        // Enforce generous lot separation (no glued-together roofs!)
+        const tooClose = placedHouses.some((p) => Math.hypot(p.x - hx, p.z - hz) < 7.6);
         if (!tooClose) {
           ok = true;
           break;
         }
       }
       if (!ok) continue;
-      placedHouses.push({ x: hx, z: hz, r: 2.2 });
+      placedHouses.push({ x: hx, z: hz });
 
-      // True physical scale (NEVER scaled larger far away!) so natural perspective shrinks receding rows
       const dist = Math.hypot(hx, hz);
-      const naturalScale = 0.78 + rand() * 0.24;
-      const w = (4.1 + rand() * 1.45) * naturalScale;
-      const d = (2.6 + rand() * 0.75) * naturalScale;
+      const naturalScale = 0.8 + rand() * 0.24;
+      const w = (4.2 + rand() * 1.4) * naturalScale;
+      const d = (2.7 + rand() * 0.75) * naturalScale;
       const wh = (2.05 + rand() * 0.45) * naturalScale;
       const yGround = getVillageHeight(hx, hz);
 
-      const matTier = dist < 30 ? 0 : dist < 44 ? 1 : dist < 58 ? 2 : 3;
-      const gMat = dist < 32 ? winGlowNear : dist < 50 ? winGlowMid : winGlowFar;
+      const style = distantStyles[Math.floor(rand() * distantStyles.length)];
+      const wallMat = distantWallPalette[Math.floor(rand() * distantWallPalette.length)];
+      const roofMat =
+        style === 'thatch'
+          ? mats.thatch
+          : style === 'loft'
+          ? rand() > 0.5 ? mats.tileRoofSlate : mats.tileRoof
+          : distantRoofPalette[Math.floor(rand() * 3)];
+      const gMat = dist < 34 ? winGlowNear : dist < 52 ? winGlowMid : winGlowFar;
+      const litWindows = rand() > 0.05;
 
-      const cottage = buildDistantHouse(mats, w, d, wh, gMat, distantWallMats[matTier]);
+      const cottage = buildDistantHouse(mats, w, d, wh, gMat, wallMat, { style, roofMat, litWindows });
       cottage.position.set(hx, yGround, hz);
-      // Organic village alley orientation (roughly facing market center with lively variance)
-      cottage.rotation.y = Math.atan2(-hx, -hz) + (rand() - 0.5) * 0.65;
+      cottage.rotation.y = Math.atan2(-hx, -hz) + (rand() - 0.5) * 0.85;
       scene.add(cottage);
 
-      // Cozy dark garden trees scattered irregularly between cottages
-      if (rand() < 0.68) {
+      // Garden trees separating individual village lots
+      if (rand() < 0.78) {
         const side = rand() < 0.5 ? -1 : 1;
-        const tx = hx + side * (w * 0.62 + rand() * 1.2);
-        const tz = hz + (rand() - 0.5) * 2.4;
-        const ty = getVillageHeight(tx, tz);
-        const tree = new THREE.Mesh(
-          new THREE.SphereGeometry(0.95 + rand() * 0.65, 8, 6),
-          ridgeFoliageMat
-        );
-        tree.scale.set(1.15, 0.9, 1.05);
-        tree.position.set(tx, ty + 0.75, tz);
-        scene.add(tree);
+        const tx = hx + side * (w * 0.72 + 0.9 + rand() * 1.4);
+        const tz = hz + (rand() - 0.5) * 2.8;
+        if (!isNearRoad(tx, tz, 2.2)) {
+          const ty = getVillageHeight(tx, tz);
+          const tree = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.95 + rand() * 0.65, 1),
+            ridgeFoliageMat
+          );
+          tree.scale.set(1.15, 0.88, 1.05);
+          tree.position.set(tx, ty + 0.82, tz);
+          scene.add(tree);
+        }
       }
     }
   });
 
-  // 4. Village Lotus Pond (Ao Sen) on the east flank
-  const pond = buildLotusPond(mats);
-  pond.position.set(10.6, 0, -1.2);
-  scene.add(pond);
-
-  // 5. Ancient Banyan Tree (Cây Đa) framing the northwest corner
-  const banyan = buildBanyanTree(mats);
-  banyan.position.set(-10.1, 0, -6.4);
-  scene.add(banyan);
-
-  // 6. Areca palms (Cây Cau) & Bamboo groves (Bụi Tre) encircling both near & distant village
+  // 7. Areca palms (Cây Cau) & Bamboo groves (Bụi Tre) lining village boundaries & paths (clear of roads!)
   const palmSpots: Array<[number, number, number, number]> = [
-    [-7.2, -10.8, 6.2, 0.4],
-    [7.4, -10.5, 5.8, -0.35],
-    [9.4, -9.2, 5.1, 0.25],
-    [-10.4, -2.4, 5.9, 0.45],
-    [13.4, 1.8, 5.6, -0.38],
-    [-6.2, 11.4, 5.2, 0.22],
-    [6.1, 11.6, 5.4, -0.24],
-    [-14.8, -16.5, 6.4, 0.3],
-    [15.2, -16.8, 6.2, -0.28],
-    [-1.6, -18.8, 6.8, 0.25],
-    [2.8, -19.2, 6.5, -0.32],
-    [-19.5, -4.5, 5.8, 0.38],
-    [19.6, -4.2, 6.0, -0.34],
+    [-9.2, -13.4, 6.2, 0.35],
+    [9.4, -13.0, 5.8, -0.35],
+    [11.2, -9.8, 5.2, 0.25],
+    [-12.6, -2.6, 5.9, 0.4],
+    [14.2, 2.6, 5.6, -0.38],
+    [-6.6, 12.2, 5.4, 0.22],
+    [6.6, 12.4, 5.4, -0.24],
+    [-16.4, -18.2, 6.4, 0.3],
+    [16.8, -18.4, 6.2, -0.28],
+    [-3.2, -18.8, 6.8, 0.25],
+    [3.4, -19.2, 6.5, -0.32],
+    [-23.5, -7.8, 5.8, 0.38],
+    [23.8, -7.4, 6.0, -0.34],
   ];
   palmSpots.forEach(([x, z, h, lean]) => {
     const palm = buildArecaPalm(mats, h, lean);
-    palm.position.set(x, 0, z);
+    palm.position.set(x, getVillageHeight(x, z), z);
     scene.add(palm);
   });
 
   const bambooSpots: Array<[number, number, number]> = [
-    [-10.8, -11.6, 1],
-    [10.8, -11.2, 2],
-    [-15.2, -1.2, 3],
-    [15.4, -3.2, 4],
-    [-13.8, 7.6, 5],
-    [13.6, 8.2, 6],
-    [-4.8, -14.2, 7],
-    [5.2, -14.2, 8],
-    [-8.6, -19.5, 9],
-    [9.2, -19.2, 10],
-    [-19.2, -13.2, 11],
-    [19.4, -12.8, 12],
-    [-20.5, 6.8, 13],
-    [20.2, 7.2, 14],
+    [-13.8, -12.6, 1],
+    [13.4, -12.2, 2],
+    [-18.8, 1.2, 3],
+    [18.6, 2.2, 4],
+    [-16.8, 9.6, 5],
+    [16.8, 10.2, 6],
+    [-5.8, -17.8, 7],
+    [5.8, -17.8, 8],
+    [-11.2, -23.5, 9],
+    [11.4, -23.5, 10],
+    [-23.8, -14.8, 11],
+    [23.8, -14.4, 12],
+    [-24.2, 11.2, 13],
+    [24.4, 11.4, 14],
   ];
   bambooSpots.forEach(([x, z, seed]) => {
     const grove = buildBambooGrove(mats, seed);
-    grove.position.set(x, 0, z);
+    grove.position.set(x, getVillageHeight(x, z), z);
     scene.add(grove);
   });
 
-  // 7. Decorative Kumquat Pots (Chậu Quất Cảnh) framing Đình Làng stairs & market entry
-  const quatSpots: Array<[number, number, number]> = [
-    [-2.4, -5.8, 1.05],
-    [2.4, -5.8, 1.05],
-    [-2.1, 4.4, 0.92],
-    [2.1, 4.4, 0.92],
-    [-5.8, 3.6, 0.85],
-    [5.8, 3.4, 0.85],
+  // 8. Decorative Kumquat Pots (Chậu Quất Cảnh) framing Đình Làng stairs & market entry
+  const quatSpots: Array<[number, number, number, number]> = [
+    [-2.5, 0.08, -8.6, 1.08],
+    [2.5, 0.08, -8.6, 1.08],
+    [-2.1, 0, 4.4, 0.92],
+    [2.1, 0, 4.4, 0.92],
+    [-5.8, 0, 3.6, 0.85],
+    [5.8, 0, 3.4, 0.85],
   ];
-  quatSpots.forEach(([x, z, sc]) => {
+  quatSpots.forEach(([x, y, z, sc]) => {
     const qp = buildKumquatPot(mats, sc);
-    qp.position.set(x, 0, z);
+    qp.position.set(x, y, z);
     scene.add(qp);
   });
 
@@ -603,14 +1008,37 @@ export function mountTetMarketScene(
   daoAo.position.set(daoSpec.x, 0.012, daoSpec.z);
   scene.add(daoAo);
 
-  // Cô Hạnh (cute chibi!) tending the Peach Blossom tree right beside the planter
+  // Cô Hạnh tending the Peach Blossom tree right beside the planter
   const coHanh = createPersonFigure(
-    { robeColor: 0xe65c86, pantsColor: 0xf4ecdf, hat: 'bun', scarfColor: 0xf7d26a, flowerClip: true, scale: 1.04 },
+    {
+      robeColor: 0x8e3a48,
+      pantsColor: 0x26242a,
+      hat: 'bun',
+      scarfColor: 0xd0b484,
+      flowerClip: true,
+      face: 'wink',
+      hairStyle: 'side-part',
+      outfitStyle: 'floral-tet',
+      scale: 0.98,
+    },
     mats
   );
   coHanh.position.set(daoSpec.x - 0.95, 0, daoSpec.z + 0.15);
   coHanh.rotation.y = 1.05;
+  attachVendorProp(coHanh, 'dao', mats);
   scene.add(coHanh);
+  const coHanhAnim: VendorAnim = {
+    group: coHanh,
+    phase: 2.2,
+    baseX: coHanh.position.x,
+    baseY: coHanh.position.y,
+    baseZ: coHanh.position.z,
+    baseRy: coHanh.rotation.y,
+    baseScale: 0.98,
+    seated: false,
+    kind: 'dao',
+    label: daoSpec.label,
+  };
 
   // Invisible click proxy for Cây Đào
   const daoProxy = new THREE.Mesh(
@@ -622,27 +1050,180 @@ export function mountTetMarketScene(
   scene.add(daoProxy);
 
   /* ---------- Market Stalls, Vendors, Strolling Crowd & Gathering Shoppers ---------- */
-  const { stallsGroup, vendors, crowdGroup, crowd, shoppers, stallFrontSpots, hearthPositions, hitBoxes } = buildMarketStallsAndPeople(mats);
+  const { stallsGroup, vendors, crowdGroup, crowd, shoppers, stallFrontSpots, obstacles, hearthPositions, hitBoxes } = buildMarketStallsAndPeople(mats);
   scene.add(stallsGroup, crowdGroup);
   hitBoxes.push(daoProxy);
 
-  /* ---------- Overhead Hội An Silk Lantern Garlands ---------- */
-  const swayLanterns: Array<{ obj: THREE.Object3D; phase: number; baseRotZ: number }> = [];
-  const wireMat = new THREE.LineBasicMaterial({ color: 0x3b2618 });
-  const garlandPairs: Array<[[number, number, number], [number, number, number], number]> = [
-    [[-4.2, 3.2, -0.6], [4.0, 3.2, -1.6], 7],
-    [[-4.6, 3.1, 1.6], [4.6, 3.1, 1.5], 7],
-    [[-3.6, 3.6, -5.8], [3.6, 3.6, -5.8], 6],
-    [[-4.6, 3.1, 1.6], [-4.2, 3.2, -0.6], 3],
-    [[4.6, 3.1, 1.5], [4.0, 3.2, -1.6], 3],
+  // Add village well & Cây Đa trunk as solid obstacles in the market perimeter
+  const extraObstacleList: StallObstacle[] = [
+    ...obstacles,
+    { x: -7.5, z: -6.5, hw: 1.05, hd: 1.05, ry: 0, radius: 1.5 }, // Giếng nước
+    { x: -10.8, z: -8.8, hw: 1.4, hd: 1.4, ry: 0, radius: 2.0 }, // Cây đa trunk
   ];
-  const lVariants: Array<'red' | 'amber' | 'gold' | 'pink'> = ['red', 'gold', 'amber', 'pink'];
+
+  // Zero-allocation oriented bounding-box push-out keeping NPCs clear of stall counters & trees
+  const _push = { x: 0, z: 0 };
+  const resolveStallPushOut = (x: number, z: number, pad = 0.16): boolean => {
+    _push.x = x;
+    _push.z = z;
+    let hit = false;
+    for (let i = 0; i < extraObstacleList.length; i++) {
+      const ob = extraObstacleList[i];
+      const dx = _push.x - ob.x;
+      const dz = _push.z - ob.z;
+      const broad = ob.radius + pad;
+      if (dx * dx + dz * dz > broad * broad) continue;
+
+      const cos = Math.cos(-ob.ry);
+      const sin = Math.sin(-ob.ry);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const hx = ob.hw + pad;
+      const hz = ob.hd + pad;
+      if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
+        hit = true;
+        const penX = hx - Math.abs(lx);
+        const penZ = hz - Math.abs(lz);
+        let nlx = lx;
+        let nlz = lz;
+        if (penX < penZ) {
+          nlx = lx >= 0 ? hx : -hx;
+        } else {
+          nlz = lz >= 0 ? hz : -hz;
+        }
+        const cosB = Math.cos(ob.ry);
+        const sinB = Math.sin(ob.ry);
+        _push.x = ob.x + nlx * cosB - nlz * sinB;
+        _push.z = ob.z + nlx * sinB + nlz * cosB;
+      }
+    }
+    return hit;
+  };
+
+  // Clamp initial shopper spawns cleanly outside obstacles
+  shoppers.forEach((sh) => {
+    if (resolveStallPushOut(sh.group.position.x, sh.group.position.z, 0.2)) {
+      sh.group.position.x = _push.x;
+      sh.group.position.z = _push.z;
+      sh.targetX = _push.x;
+      sh.targetZ = _push.z;
+    }
+  });
+
+  interface SteerState {
+    vx: number;
+    vz: number;
+    slideSign: 1 | -1;
+    blockedTime: number;
+    walkTime: number;
+  }
+
+  // Smooth predictive lookahead steering + velocity damping (zero frame-to-frame oscillation)
+  const steerAndMove = (
+    curX: number,
+    curZ: number,
+    desX: number,
+    desZ: number,
+    speed: number,
+    dt: number,
+    st: SteerState
+  ): { nx: number; nz: number; ds: number } => {
+    const look = 0.55;
+    let steerX = desX;
+    let steerZ = desZ;
+
+    // Probe straight ahead; if blocked, try persistent slideSide first, then alternate angles
+    if (resolveStallPushOut(curX + desX * look, curZ + desZ * look, 0.18)) {
+      const hitPx = _push.x - (curX + desX * look);
+      const hitPz = _push.z - (curZ + desZ * look);
+      const s = st.slideSign;
+      const candAngles = [s * 0.72, s * 1.25, -s * 0.72, -s * 1.25, s * 1.75];
+      let found = false;
+      for (let a = 0; a < candAngles.length; a++) {
+        const ang = candAngles[a];
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const tx = desX * ca - desZ * sa;
+        const tz = desX * sa + desZ * ca;
+        if (!resolveStallPushOut(curX + tx * look, curZ + tz * look, 0.16)) {
+          steerX = tx;
+          steerZ = tz;
+          if (ang * s < 0) st.slideSign = (-s) as 1 | -1;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        // Slide tangentially along obstacle surface normal
+        const pm = Math.hypot(hitPx, hitPz) || 1;
+        steerX = -hitPz * s / pm;
+        steerZ = hitPx * s / pm;
+      }
+    }
+
+    const tvx = steerX * speed;
+    const tvz = steerZ * speed;
+    const smooth = Math.min(1, dt * 8.5);
+    st.vx += (tvx - st.vx) * smooth;
+    st.vz += (tvz - st.vz) * smooth;
+
+    const nextX = curX + st.vx * dt;
+    const nextZ = curZ + st.vz * dt;
+    resolveStallPushOut(nextX, nextZ, 0.16);
+    const nx = _push.x;
+    const nz = _push.z;
+    const ds = Math.hypot(nx - curX, nz - curZ);
+    st.walkTime += dt;
+    if (ds < speed * dt * 0.18) {
+      st.blockedTime += dt;
+      if (st.blockedTime > 0.65) {
+        st.slideSign = (-st.slideSign) as 1 | -1;
+        st.blockedTime = 0;
+      }
+    } else {
+      st.blockedTime = 0;
+    }
+    return { nx, nz, ds };
+  };
+
+  /* ---------- Market Stalls & Surrounding Village Life (NPCs, Hearths, Sweepers, Cyclists) ---------- */
+  const villageLife = buildVillageLife(mats, getVillageHeight);
+  scene.add(villageLife.propsGroup, villageLife.peopleGroup);
+  villageLife.hearthLights.forEach((hl) => scene.add(hl));
+
+  /* ---------- Rich Authentic Vietnamese Village Micro-Details ---------- */
+  const villageDetails = buildVillageDetails(mats, getVillageHeight);
+  scene.add(villageDetails.group);
+
+  /* ---------- Subtle Random Vietnamese Speech Bubbles (max 3 active, matched to stall goods & shopper location!) ---------- */
+  const chatBubbles = createMarketChatBubbles(
+    [
+      { anchor: coHanh, kind: 'dao', label: daoSpec.label },
+      ...vendors.map((v) => ({ anchor: v.group, kind: v.kind, label: v.label })),
+    ],
+    shoppers.map((sh) => ({
+      anchor: sh.group,
+      getContext: () => ({ browsing: sh.state === 'browsing', kind: sh.stallKind, label: sh.stallLabel }),
+    }))
+  );
+  scene.add(chatBubbles.group);
+
+  /* ---------- Overhead Bare Tungsten Bulb Wires (Authentic Chợ Quê Tết) ---------- */
+  const swayLanterns: Array<{ obj: THREE.Object3D; phase: number; baseRotZ: number }> = [];
+  const wireMat = new THREE.LineBasicMaterial({ color: 0x241e1a });
+  const garlandPairs: Array<[[number, number, number], [number, number, number], number, boolean]> = [
+    [[-4.2, 3.25, -0.6], [4.0, 3.25, -1.6], 7, false],
+    [[-4.6, 3.15, 1.6], [4.6, 3.15, 1.5], 7, false],
+    [[-3.8, 3.55, -5.0], [3.8, 3.55, -5.0], 6, true],
+    [[-4.6, 3.15, 1.6], [-4.2, 3.25, -0.6], 3, false],
+    [[4.6, 3.15, 1.5], [4.0, 3.25, -1.6], 3, false],
+  ];
   let lCounter = 0;
 
-  garlandPairs.forEach(([a, b, count]) => {
+  garlandPairs.forEach(([a, b, count, mixRedLanterns]) => {
     const midX = (a[0] + b[0]) * 0.5;
     const midZ = (a[2] + b[2]) * 0.5;
-    const midY = Math.min(a[1], b[1]) - 0.55;
+    const midY = Math.min(a[1], b[1]) - 0.52;
     const curve = new THREE.QuadraticBezierCurve3(
       new THREE.Vector3(...a),
       new THREE.Vector3(midX, midY, midZ),
@@ -654,10 +1235,13 @@ export function mountTetMarketScene(
     for (let i = 1; i < count; i++) {
       const t = i / count;
       const pt = curve.getPoint(t);
-      const lant = createLantern(mats, lVariants[lCounter % lVariants.length], 0.68);
-      lant.position.set(pt.x, pt.y - 0.24, pt.z);
-      scene.add(lant);
-      swayLanterns.push({ obj: lant, phase: lCounter * 0.85, baseRotZ: 0 });
+      const isAccentLantern = mixRedLanterns && (i === 1 || i === count - 1);
+      const fixture = isAccentLantern
+        ? createLantern(mats, 'red', 0.62)
+        : createBareBulb(mats, 1.25);
+      fixture.position.set(pt.x, pt.y - (isAccentLantern ? 0.22 : 0.14), pt.z);
+      scene.add(fixture);
+      swayLanterns.push({ obj: fixture, phase: lCounter * 0.85, baseRotZ: 0 });
       lCounter++;
     }
   });
@@ -666,10 +1250,10 @@ export function mountTetMarketScene(
   [
     [-4.6, 1.6],
     [4.6, 1.5],
-    [-3.6, -5.8],
-    [3.6, -5.8],
+    [-3.8, -5.0],
+    [3.8, -5.0],
   ].forEach(([px, pz]) => {
-    const h = pz < -4 ? 3.8 : 3.25;
+    const h = pz < -4 ? 3.7 : 3.25;
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, h, 8), mats.bambooDark);
     pole.position.set(px, h / 2, pz);
     pole.castShadow = true;
@@ -870,7 +1454,7 @@ export function mountTetMarketScene(
   }
 
   /* ---------- Camera Transition State ---------- */
-  let currentMood: LightingMood = 'night';
+  let currentMood: LightingMood = 'dusk';
   let activePreset = 'overview';
   let isTransitioning = false;
   let paused = false;
@@ -1032,17 +1616,24 @@ export function mountTetMarketScene(
     // Gentle hearth ember flicker
     fireLight.intensity = 6.2 + Math.sin(elapsed * 8.5) * 1.3 + Math.sin(elapsed * 14.2) * 0.7;
 
-    // Lantern garland gentle sway in night breeze
+    // Shared spatial wind gust sweeping across the village night breeze
+    const windBase = Math.sin(elapsed * 0.72) * 0.04 + Math.sin(elapsed * 1.45) * 0.018;
+
+    // Lantern garland & Cây Nêu Tết banner gentle sway driven by passing wind gusts
     for (let i = 0; i < swayLanterns.length; i++) {
       const sl = swayLanterns[i];
-      sl.obj.rotation.z = sl.baseRotZ + Math.sin(elapsed * 1.25 + sl.phase) * 0.055;
+      const localGust = Math.sin(elapsed * 0.72 + sl.obj.position.x * 0.22) * 0.032;
+      sl.obj.rotation.z = sl.baseRotZ + localGust + Math.sin(elapsed * 1.5 + sl.phase) * 0.045;
+      sl.obj.rotation.x = Math.cos(elapsed * 1.15 + sl.phase) * 0.025;
     }
+    cayNeu.banner.rotation.z = windBase * 1.8 + Math.sin(elapsed * 1.15) * 0.065;
+    cayNeu.banner.rotation.x = Math.cos(elapsed * 0.85) * 0.04;
 
-    // Lì xì envelopes gentle shimmer & sway
+    // Lì xì envelopes gentle shimmer & gust-linked sway
     for (let i = 0; i < lixiGroups.length; i++) {
       const lg = lixiGroups[i];
       if (!lg.visible) continue;
-      lg.rotation.z = Math.sin(elapsed * 2.1 + i * 0.9) * 0.08;
+      lg.rotation.z = windBase * 1.4 + Math.sin(elapsed * 2.1 + i * 0.9) * 0.065;
     }
 
     // Subtle twinkling stars shimmer
@@ -1050,67 +1641,305 @@ export function mountTetMarketScene(
       (brightStars.material as THREE.PointsMaterial).opacity = 0.78 + Math.sin(elapsed * 2.4) * 0.16;
     }
 
-    // Named & extra chibi vendors subtle breathing idle
-    for (let i = 0; i < vendors.length; i++) {
-      const v = vendors[i];
-      v.group.scale.y = v.baseScale * (1 + Math.sin(elapsed * 2.0 + v.phase) * 0.015);
-    }
-    coHanh.scale.y = 1.04 * (1 + Math.sin(elapsed * 1.9 + 2.2) * 0.015);
+    // Helper: find nearest browsing shopper yaw within greeting range so vendors actively face customers
+    const _vwp = _vecA;
+    const findNearbyShopperYaw = (v: VendorAnim): number | null => {
+      if (!crowdGroup.visible) return null;
+      v.group.getWorldPosition(_vwp);
+      let bestDist = 3.1 * 3.1;
+      let bestYaw: number | null = null;
+      for (let j = 0; j < shoppers.length; j++) {
+        const sh = shoppers[j];
+        if (sh.state !== 'browsing') continue;
+        const dx = sh.group.position.x - _vwp.x;
+        const dz = sh.group.position.z - _vwp.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestDist) {
+          bestDist = d2;
+          bestYaw = Math.atan2(dx, dz);
+        }
+      }
+      if (bestYaw === null) return null;
+      // Convert world yaw back to parent-local yaw if vendor is inside a rotated stall group
+      const parent = v.group.parent;
+      return parent ? bestYaw - parent.rotation.y : bestYaw;
+    };
 
-    // Crowd strolling + shoppers dynamically gathering & browsing randomly at stall counters
+    // Named & extra chibi vendors performing stall-specific activities & greeting nearby shoppers
+    for (let i = 0; i < vendors.length; i++) {
+      animateVendorActivity(vendors[i], elapsed, findNearbyShopperYaw(vendors[i]));
+    }
+    animateVendorActivity(coHanhAnim, elapsed, findNearbyShopperYaw(coHanhAnim));
+
+    // Living village NPCs across all surrounding houses, courtyards, roads, well, pond & hearths
+    villageLife.update(elapsed, dt);
+    villageDetails.update(elapsed, dt);
+
+    // Subtle floating speech bubbles for random vendors & shoppers (matched to exact stall!)
+    chatBubbles.update(elapsed, dt, crowdGroup.visible);
+
+    // Crowd strolling randomly across open market plaza & south avenue + shoppers visiting stalls
     if (crowdGroup.visible) {
       for (let i = 0; i < crowd.length; i++) {
         const c = crowd[i];
         const p = CROWD_PATHS[c.pathIndex];
-        const t = elapsed * p.speed + p.phase;
-        const nx = p.x + Math.cos(t) * p.radius * p.axisX;
-        const nz = p.z + Math.sin(t) * p.radius * p.axisZ;
-        const dx = -Math.sin(t) * p.radius * p.axisX;
-        const dz = Math.cos(t) * p.radius * p.axisZ;
-        c.group.position.set(nx, Math.abs(Math.sin(elapsed * 5.2 + i)) * 0.035, nz);
-        c.group.rotation.y = Math.atan2(dx, dz);
+        let roam = c.group.userData.roam as
+          | { tx: number; tz: number; wait: number; speed: number; steer: SteerState }
+          | undefined;
+        if (!roam) {
+          const initAng = p.phase;
+          const initX = p.x + Math.cos(initAng) * p.radius * p.axisX;
+          const initZ = p.z + Math.sin(initAng) * p.radius * p.axisZ;
+          resolveStallPushOut(initX, initZ, 0.2);
+          c.curX = _push.x;
+          c.curZ = _push.z;
+          roam = {
+            tx: _push.x,
+            tz: _push.z,
+            wait: (i % 5) * 0.4,
+            speed: 0.78 + (i % 5) * 0.11,
+            steer: { vx: 0, vz: 0, slideSign: i % 2 === 0 ? 1 : -1, blockedTime: 0, walkTime: 0 },
+          };
+          c.group.userData.roam = roam;
+        }
+
+        if (roam.wait > 0) {
+          roam.wait -= dt;
+          roam.steer.vx = 0;
+          roam.steer.vz = 0;
+          c.group.position.set(c.curX, Math.abs(Math.sin(elapsed * 2.4 + i)) * 0.012, c.curZ);
+          c.group.rotation.y = c.curYaw;
+          animatePersonWalk(c.group, elapsed * 2.0 + i, 0.05);
+          if (roam.wait <= 0) {
+            let pickedX = 0;
+            let pickedZ = 1.6;
+            for (let attempt = 0; attempt < 14; attempt++) {
+              const zone = Math.random();
+              let candX = 0;
+              let candZ = 0;
+              if (zone < 0.55) {
+                const a = Math.random() * Math.PI * 2;
+                const r = 0.6 + Math.random() * 5.2;
+                candX = Math.cos(a) * r;
+                candZ = 0.8 + Math.sin(a) * r;
+              } else if (zone < 0.84) {
+                candX = (Math.random() - 0.5) * 4.4;
+                candZ = 5.2 + Math.random() * 8.5;
+              } else {
+                candX = (Math.random() < 0.5 ? -1 : 1) * (4.2 + Math.random() * 5.5);
+                candZ = -4.0 + Math.random() * 8.0;
+              }
+              if (!resolveStallPushOut(candX, candZ, 0.28)) {
+                pickedX = candX;
+                pickedZ = candZ;
+                break;
+              }
+            }
+            roam.tx = pickedX;
+            roam.tz = pickedZ;
+            roam.steer.walkTime = 0;
+            roam.steer.blockedTime = 0;
+          }
+          continue;
+        }
+
+        const rdx = roam.tx - c.curX;
+        const rdz = roam.tz - c.curZ;
+        const rDist = Math.hypot(rdx, rdz);
+        if (rDist < 0.35 || roam.steer.walkTime > 8.5) {
+          roam.wait = 1.4 + Math.random() * 2.6;
+          roam.steer.walkTime = 0;
+          continue;
+        }
+
+        let dirX = rdx / rDist;
+        let dirZ = rdz / rDist;
+        // Mild capped separation from other strollers so crowds avoid each other smoothly without bouncing
+        let sepX = 0;
+        let sepZ = 0;
+        for (let j = 0; j < crowd.length; j++) {
+          if (i === j) continue;
+          const o = crowd[j];
+          const sdx = c.curX - o.curX;
+          const sdz = c.curZ - o.curZ;
+          const d2 = sdx * sdx + sdz * sdz;
+          if (d2 > 0.0001 && d2 < 0.68 * 0.68) {
+            const d = Math.sqrt(d2);
+            const w = (0.68 - d) / 0.68;
+            sepX += (sdx / d) * w;
+            sepZ += (sdz / d) * w;
+          }
+        }
+        const sepMag = Math.hypot(sepX, sepZ);
+        if (sepMag > 0.6) {
+          sepX = (sepX / sepMag) * 0.6;
+          sepZ = (sepZ / sepMag) * 0.6;
+        }
+        dirX += sepX;
+        dirZ += sepZ;
+        const dMag = Math.hypot(dirX, dirZ) || 1;
+        dirX /= dMag;
+        dirZ /= dMag;
+
+        const { nx, nz, ds } = steerAndMove(c.curX, c.curZ, dirX, dirZ, roam.speed, dt, roam.steer);
+        const moveX = nx - c.curX;
+        const moveZ = nz - c.curZ;
+        c.curX = nx;
+        c.curZ = nz;
+        c.walkPhase += Math.max(dt * 5.8, Math.min(0.45, ds * 5.0));
+
+        const desiredYaw = ds > 0.003 ? Math.atan2(moveX, moveZ) : Math.atan2(roam.steer.vx, roam.steer.vz);
+        c.curYaw = lerpAngle(c.curYaw, desiredYaw, Math.min(1, dt * 6.5));
+        c.group.position.set(c.curX, Math.abs(Math.sin(c.walkPhase)) * 0.036, c.curZ);
+        c.group.rotation.y = c.curYaw;
+        animatePersonWalk(c.group, c.walkPhase, 0.94);
       }
 
       for (let i = 0; i < shoppers.length; i++) {
         const sh = shoppers[i];
+        let steer = sh.group.userData.steer as SteerState | undefined;
+        if (!steer) {
+          steer = { vx: 0, vz: 0, slideSign: i % 2 === 0 ? 1 : -1, blockedTime: 0, walkTime: 0 };
+          sh.group.userData.steer = steer;
+        }
+
         if (sh.state === 'browsing') {
           sh.timer -= dt;
-          // Cute lively chat/browse sway while standing right in front of the stall counter
-          sh.group.position.y = Math.abs(Math.sin(elapsed * 2.8 + sh.phase)) * 0.018;
+          steer.vx = 0;
+          steer.vz = 0;
+          // Gentle, deadzoned lateral spacing so browsing shoppers stand rock-steady without micro-jitter
+          let sepX = 0;
+          let sepZ = 0;
+          const curX = sh.group.position.x;
+          const curZ = sh.group.position.z;
+          for (let j = 0; j < shoppers.length; j++) {
+            if (i === j) continue;
+            const o = shoppers[j];
+            const sdx = curX - o.group.position.x;
+            const sdz = curZ - o.group.position.z;
+            const d2 = sdx * sdx + sdz * sdz;
+            if (d2 > 0.0001 && d2 < 0.46 * 0.46) {
+              const d = Math.sqrt(d2);
+              const w = (0.46 - d) / 0.46;
+              sepX += (sdx / d) * w;
+              sepZ += (sdz / d) * w;
+            }
+          }
+          if (Math.hypot(sepX, sepZ) > 0.08) {
+            resolveStallPushOut(curX + sepX * dt * 0.38, curZ + sepZ * dt * 0.38, 0.16);
+            sh.group.position.x = _push.x;
+            sh.group.position.z = _push.z;
+          }
+          sh.group.position.y = Math.abs(Math.sin(elapsed * 2.4 + sh.phase)) * 0.012;
           const targetYaw = Math.atan2(sh.lookX - sh.group.position.x, sh.lookZ - sh.group.position.z);
-          sh.group.rotation.y = targetYaw + Math.sin(elapsed * 1.4 + sh.phase) * 0.14;
+          sh.curYaw = lerpAngle(sh.curYaw, targetYaw + Math.sin(elapsed * 1.2 + sh.phase) * 0.12, Math.min(1, dt * 4.5));
+          sh.group.rotation.y = sh.curYaw;
+          animatePersonWalk(sh.group, elapsed * 2.0 + sh.phase, 0.06);
+
           if (sh.timer <= 0 && stallFrontSpots.length > 0) {
-            const nextSpotIdx = Math.floor(Math.random() * stallFrontSpots.length);
-            const sp = stallFrontSpots[nextSpotIdx];
+            // Pick the least-crowded stall spot among 6 random candidates
+            let bestSpotIdx = Math.floor(Math.random() * stallFrontSpots.length);
+            let bestCrowdScore = Infinity;
+            for (let k = 0; k < 6; k++) {
+              const candIdx = Math.floor(Math.random() * stallFrontSpots.length);
+              if (candIdx === sh.spotIndex) continue;
+              const cand = stallFrontSpots[candIdx];
+              let score = 0;
+              for (let m = 0; m < shoppers.length; m++) {
+                if (m === i) continue;
+                const om = shoppers[m];
+                if (om.spotIndex === candIdx) score += 2.0;
+                const dist2 = (om.targetX - cand.x) ** 2 + (om.targetZ - cand.z) ** 2;
+                if (dist2 < 1.0) score += 1.0;
+              }
+              if (score < bestCrowdScore) {
+                bestCrowdScore = score;
+                bestSpotIdx = candIdx;
+              }
+            }
+            const sp = stallFrontSpots[bestSpotIdx];
             const ang = Math.random() * Math.PI * 2;
-            const jr = Math.random() * 0.34;
-            sh.spotIndex = nextSpotIdx;
-            sh.targetX = sp.x + Math.cos(ang) * jr;
-            sh.targetZ = sp.z + Math.sin(ang) * jr;
+            const jr = 0.06 + Math.random() * 0.14;
+            resolveStallPushOut(sp.x + Math.cos(ang) * jr, sp.z + Math.sin(ang) * jr, 0.22);
+            sh.spotIndex = bestSpotIdx;
+            sh.targetX = _push.x;
+            sh.targetZ = _push.z;
             sh.lookX = sp.lookX;
             sh.lookZ = sp.lookZ;
+            sh.stallKind = sp.kind;
+            sh.stallLabel = sp.label;
+            steer.walkTime = 0;
+            steer.blockedTime = 0;
             sh.state = 'walking';
           }
         } else {
           const dx = sh.targetX - sh.group.position.x;
           const dz = sh.targetZ - sh.group.position.z;
           const dist = Math.hypot(dx, dz);
-          if (dist < 0.16) {
-            sh.group.position.set(sh.targetX, 0, sh.targetZ);
+          if (dist < 0.28 || steer.walkTime > 9.0) {
             sh.state = 'browsing';
-            sh.timer = 4.0 + Math.random() * 5.5;
+            sh.timer = 4.5 + Math.random() * 5.5;
+            steer.vx = 0;
+            steer.vz = 0;
+            steer.walkTime = 0;
           } else {
-            const step = Math.min(dist, sh.speed * dt);
-            sh.group.position.x += (dx / dist) * step;
-            sh.group.position.z += (dz / dist) * step;
-            sh.group.position.y = Math.abs(Math.sin(elapsed * 6.2 + sh.phase)) * 0.04;
-            sh.group.rotation.y = Math.atan2(dx, dz);
+            let dirX = dx / dist;
+            let dirZ = dz / dist;
+            let sepX = 0;
+            let sepZ = 0;
+            const curX = sh.group.position.x;
+            const curZ = sh.group.position.z;
+            for (let j = 0; j < shoppers.length; j++) {
+              if (i === j) continue;
+              const o = shoppers[j];
+              const sdx = curX - o.group.position.x;
+              const sdz = curZ - o.group.position.z;
+              const d2 = sdx * sdx + sdz * sdz;
+              if (d2 > 0.0001 && d2 < 0.68 * 0.68) {
+                const d = Math.sqrt(d2);
+                const w = (0.68 - d) / 0.68;
+                sepX += (sdx / d) * w;
+                sepZ += (sdz / d) * w;
+              }
+            }
+            for (let j = 0; j < crowd.length; j++) {
+              const o = crowd[j];
+              const sdx = curX - o.curX;
+              const sdz = curZ - o.curZ;
+              const d2 = sdx * sdx + sdz * sdz;
+              if (d2 > 0.0001 && d2 < 0.68 * 0.68) {
+                const d = Math.sqrt(d2);
+                const w = (0.68 - d) / 0.68;
+                sepX += (sdx / d) * w;
+                sepZ += (sdz / d) * w;
+              }
+            }
+            const sepMag = Math.hypot(sepX, sepZ);
+            if (sepMag > 0.65) {
+              sepX = (sepX / sepMag) * 0.65;
+              sepZ = (sepZ / sepMag) * 0.65;
+            }
+            dirX += sepX;
+            dirZ += sepZ;
+            const mag = Math.hypot(dirX, dirZ) || 1;
+            dirX /= mag;
+            dirZ /= mag;
+
+            const { nx, nz, ds } = steerAndMove(curX, curZ, dirX, dirZ, sh.speed, dt, steer);
+            sh.group.position.x = nx;
+            sh.group.position.z = nz;
+            sh.walkPhase += Math.max(dt * 6.2, Math.min(0.45, ds * 5.0));
+            sh.group.position.y = Math.abs(Math.sin(sh.walkPhase)) * 0.036;
+            const moveYaw = ds > 0.003 ? Math.atan2(nx - curX, nz - curZ) : Math.atan2(steer.vx, steer.vz);
+            sh.curYaw = lerpAngle(sh.curYaw, moveYaw, Math.min(1, dt * 7.5));
+            sh.group.rotation.y = sh.curYaw;
+            animatePersonWalk(sh.group, sh.walkPhase, 0.98);
           }
         }
       }
     }
 
-    // Rising Bánh Chưng hearth smoke
+    // Rising Bánh Chưng hearth smoke drifting with night breeze
     const spArr = smokeGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < smokeCount; i++) {
       let y = spArr.getY(i) + dt * (0.45 + (i % 5) * 0.08);
@@ -1118,29 +1947,29 @@ export function mountTetMarketScene(
       const dy = y - hearth.y;
       spArr.setXYZ(
         i,
-        hearth.x + Math.sin(elapsed * 1.1 + i * 0.7) * (0.04 + dy * 0.14),
+        hearth.x + dy * (0.14 + windBase * 3.2) + Math.sin(elapsed * 1.1 + i * 0.7) * (0.04 + dy * 0.1),
         y,
-        hearth.z + Math.cos(elapsed * 0.9 + i * 0.6) * (0.04 + dy * 0.12)
+        hearth.z + Math.cos(elapsed * 0.9 + i * 0.6) * (0.04 + dy * 0.1)
       );
     }
     spArr.needsUpdate = true;
 
-    // Falling peach blossom petals
+    // Falling peach blossom petals carried dynamically by wind gusts
     const ppArr = petalGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < petalCount; i++) {
       let y = ppArr.getY(i) - dt * (0.28 + (i % 3) * 0.08);
       if (y < 0.08) y = 3.2 + (i % 5) * 0.18;
       ppArr.setXYZ(
         i,
-        ppArr.getX(i) + Math.sin(elapsed * 0.9 + petalPhase[i]) * dt * 0.22,
+        ppArr.getX(i) + (windBase * 2.8 + Math.sin(elapsed * 0.9 + petalPhase[i]) * 0.22) * dt,
         y,
         ppArr.getZ(i) + Math.cos(elapsed * 0.75 + petalPhase[i]) * dt * 0.18
       );
     }
     ppArr.needsUpdate = true;
 
-    // Floating sky lanterns
-    const showSkyEffects = currentMood !== 'morning';
+    // Floating sky lanterns & fireworks (shown on Đêm 30 night mood)
+    const showSkyEffects = currentMood === 'night';
     for (let i = 0; i < skyLanterns.length; i++) {
       const s = skyLanterns[i];
       s.mesh.visible = showSkyEffects;
@@ -1151,7 +1980,7 @@ export function mountTetMarketScene(
     }
 
     // Fireworks update
-    const fwActive = fireworksEnabled && currentMood !== 'morning';
+    const fwActive = fireworksEnabled && currentMood === 'night';
     for (let b = 0; b < fwBursts.length; b++) {
       const fw = fwBursts[b];
       fw.points.visible = fwActive;
@@ -1215,6 +2044,15 @@ export function mountTetMarketScene(
     }
 
     controls.update();
+    // Clamp OrbitControls target inside village bounds & prevent camera dipping below rolling terrain
+    const targetDist = Math.hypot(controls.target.x, controls.target.z);
+    if (targetDist > 52) {
+      const k = 52 / targetDist;
+      controls.target.x *= k;
+      controls.target.z *= k;
+    }
+    const minCamY = getVillageHeight(camera.position.x, camera.position.z) + 0.58;
+    if (camera.position.y < minCamY) camera.position.y = minCamY;
     renderer.render(scene, camera);
 
     if (isSoftwareGl) {
@@ -1238,6 +2076,7 @@ export function mountTetMarketScene(
     },
     setCrowdVisible: (visible: boolean) => {
       crowdGroup.visible = visible;
+      villageLife.setPeopleVisible(visible);
     },
     setLixiHidden: (index: number, hidden: boolean) => {
       if (lixiGroups[index]) lixiGroups[index].visible = !hidden;
@@ -1266,11 +2105,19 @@ export function mountTetMarketScene(
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       controls.dispose();
+      chatBubbles.dispose();
+      villageLife.dispose();
+      villageDetails.dispose();
       envTex.dispose();
+      disposeChibiCache(mats);
       mats.dispose();
+      const disposedGeos = new Set<THREE.BufferGeometry>();
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
-          obj.geometry?.dispose();
+          if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+            disposedGeos.add(obj.geometry);
+            obj.geometry.dispose();
+          }
         }
       });
       renderer.dispose();

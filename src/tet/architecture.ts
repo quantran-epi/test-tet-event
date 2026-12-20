@@ -50,6 +50,195 @@ export function createCurvedRoofGeometry(
 }
 
 /**
+ * Generates a pitched Vietnamese gable roof (mái tranh / mái ngói hai dốc đầu hồi)
+ * for rustic cottages and exposed-brick homes, giving strong silhouette contrast against curved hip roofs.
+ */
+export function createGableRoofGeometry(
+  w: number,
+  d: number,
+  rise: number,
+  sag = 0.08,
+  segX = 8,
+  segZ = 6
+): THREE.BufferGeometry {
+  const geom = new THREE.PlaneGeometry(w, d, segX, segZ);
+  geom.rotateX(-Math.PI / 2);
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+  const hd = d * 0.5;
+  for (let i = 0; i < pos.count; i++) {
+    const z = pos.getZ(i);
+    const nz = Math.min(1, Math.max(0, Math.abs(z) / hd));
+    const y = (1 - nz) * rise - Math.sin(nz * Math.PI) * sag;
+    pos.setY(i, Number.isFinite(y) ? y : 0);
+  }
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Builds a triangular gable end wall mesh to seal pitched roofs cleanly.
+ */
+function createGableEndMesh(depth: number, rise: number, mat: THREE.Material, side: -1 | 1 = 1): THREE.Mesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(-depth * 0.5, 0);
+  shape.lineTo(depth * 0.5, 0);
+  shape.lineTo(0, rise);
+  shape.closePath();
+  const geo = new THREE.ShapeGeometry(shape);
+  geo.rotateY(side === 1 ? Math.PI / 2 : -Math.PI / 2);
+  return new THREE.Mesh(geo, mat);
+}
+
+/**
+ * Builds a small traditional carved Vietnamese stone lantern (đèn đá).
+ */
+export function buildStoneLantern(mats: TetMaterials, scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.42), mats.stonePlinth);
+  base.position.y = 0.07;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.58, 6), mats.stonePlinth);
+  shaft.position.y = 0.42;
+  const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.38), mats.stonePlinth);
+  shelf.position.y = 0.75;
+  const fireBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.28, 0.24),
+    new THREE.MeshStandardMaterial({
+      color: 0xffd58a,
+      emissive: new THREE.Color(0xff9b38),
+      emissiveIntensity: 1.25,
+      roughness: 0.45,
+    })
+  );
+  fireBox.position.y = 0.93;
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.22, 4), mats.stonePlinth);
+  cap.rotation.y = Math.PI / 4;
+  cap.position.y = 1.18;
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mats.stonePlinth);
+  knob.position.y = 1.32;
+  g.add(base, shaft, shelf, fireBox, cap, knob);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/**
+ * Builds a rural golden rice straw haystack (đống rơm) grounded on a low bamboo base.
+ */
+export function buildHaystack(mats: TetMaterials, scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, 0.75, 10), mats.hay);
+  body.position.y = 0.37;
+  body.castShadow = true;
+  const dome = new THREE.Mesh(new THREE.ConeGeometry(0.76, 1.05, 10), mats.hay);
+  dome.position.y = 1.15;
+  dome.castShadow = true;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.9, 6), mats.bambooDark);
+  pole.position.y = 0.95;
+  g.add(body, dome, pole);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/**
+ * Builds a low rustic bamboo fence segment (hàng rào tre) to separate house lots & line village lanes.
+ */
+export function buildBambooFence(length: number, mats: TetMaterials): THREE.Group {
+  const g = new THREE.Group();
+  const posts = Math.max(2, Math.floor(length / 1.15) + 1);
+  for (let i = 0; i < posts; i++) {
+    const x = -length * 0.5 + (i / (posts - 1)) * length;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.88, 6), mats.bambooDark);
+    post.position.set(x, 0.44, 0);
+    g.add(post);
+  }
+  [0.28, 0.56, 0.78].forEach((ry) => {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, length, 6), mats.bamboo);
+    rail.rotation.z = Math.PI / 2;
+    rail.position.y = ry;
+    g.add(rail);
+  });
+  return g;
+}
+
+/**
+ * Builds a ground-hugging curved road/pathway ribbon mesh that conforms to terrain height.
+ */
+export function buildPathRibbon(
+  points: Array<[number, number]>,
+  width: number,
+  material: THREE.MeshStandardMaterial,
+  heightAt: (x: number, z: number) => number,
+  yOffset = 0.032,
+  segments = 28,
+  uvRepeatMeters = 3.2
+): THREE.Mesh {
+  const curvePts = points.map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const curve = new THREE.CatmullRomCurve3(curvePts);
+  const totalLen = curve.getLength();
+  const hw = width * 0.5;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const p = curve.getPointAt(t);
+    const tan = curve.getTangentAt(t);
+    // perpendicular in XZ plane
+    const nx = -tan.z;
+    const nz = tan.x;
+    const nLen = Math.hypot(nx, nz) || 1;
+    const px = (nx / nLen) * hw;
+    const pz = (nz / nLen) * hw;
+
+    const lx = p.x - px;
+    const lz = p.z - pz;
+    const rx = p.x + px;
+    const rz = p.z + pz;
+
+    const ly = heightAt(lx, lz) + yOffset;
+    const ry = heightAt(rx, rz) + yOffset;
+
+    positions.push(lx, ly, lz, rx, ry, rz);
+    const v = (t * totalLen) / uvRepeatMeters;
+    uvs.push(0, v, 1, v);
+
+    if (i < segments) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // Clone material only for clean per-ribbon repeat wrapping
+  const mat = material.clone();
+  if (mat.map) {
+    mat.map = mat.map.clone();
+    mat.map.wrapS = THREE.ClampToEdgeWrapping;
+    mat.map.wrapT = THREE.RepeatWrapping;
+    mat.map.needsUpdate = true;
+  }
+  if (mat.normalMap) {
+    mat.normalMap = mat.normalMap.clone();
+    mat.normalMap.wrapS = THREE.ClampToEdgeWrapping;
+    mat.normalMap.wrapT = THREE.RepeatWrapping;
+    mat.normalMap.needsUpdate = true;
+  }
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
  * Builds a composite Hội An silk lantern with wooden caps, brass rings, and silk tassel.
  */
 export function createLantern(
@@ -114,20 +303,99 @@ export function createLantern(
 }
 
 /**
- * Adds a curved ridge beam and upturned corner dragon finials to a roof group.
+ * Builds a realistic bare tungsten incandescent market bulb (bóng đèn dây tóc)
+ * with dark rubber socket and glowing teardrop glass — iconic in Northern Vietnamese rural markets.
  */
-function addRoofRidges(group: THREE.Group, w: number, d: number, rise: number, cornerLift: number, yBase: number, mats: TetMaterials) {
-  const ridge = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.16, 0.18), mats.tileRidge);
+export function createBareBulb(mats: TetMaterials, scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 4), mats.bulbSocket);
+  cord.position.y = 0.08;
+  const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.048, 8), mats.bulbSocket);
+  socket.position.y = -0.01;
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), mats.bulbGlass);
+  bulb.scale.set(0.95, 1.25, 0.95);
+  bulb.position.y = -0.068;
+  g.add(cord, socket, bulb);
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/**
+ * Builds a mossy Đường Lâm honeycomb laterite stone wall segment (tường đá ong phủ rêu)
+ * lining narrow village lanes and enclosing traditional house courtyards.
+ */
+export function buildLateriteWallRun(
+  length: number,
+  mats: TetMaterials,
+  height = 1.48,
+  thickness = 0.36
+): THREE.Group {
+  const g = new THREE.Group();
+  const wallMat = mats.lateriteWall.clone();
+  if (wallMat.map) {
+    wallMat.map = wallMat.map.clone();
+    wallMat.map.wrapS = wallMat.map.wrapT = THREE.RepeatWrapping;
+    wallMat.map.repeat.set(Math.max(1, length / 2.6), 1);
+    wallMat.map.needsUpdate = true;
+  }
+  if (wallMat.normalMap) {
+    wallMat.normalMap = wallMat.normalMap.clone();
+    wallMat.normalMap.wrapS = wallMat.normalMap.wrapT = THREE.RepeatWrapping;
+    wallMat.normalMap.repeat.set(Math.max(1, length / 2.6), 1);
+    wallMat.normalMap.needsUpdate = true;
+  }
+  const body = new THREE.Mesh(new THREE.BoxGeometry(length, height, thickness), wallMat);
+  body.position.y = height * 0.5;
+  body.castShadow = true;
+  body.receiveShadow = true;
+
+  // Weathered stone/moss coping cap along the top edge of the wall
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(length + 0.04, 0.1, thickness + 0.08), mats.mossCap);
+  cap.position.y = height + 0.04;
+  cap.receiveShadow = true;
+
+  // Subtle dark stone footing along the lane edge
+  const footing = new THREE.Mesh(new THREE.BoxGeometry(length + 0.04, 0.18, thickness + 0.08), mats.stonePlinth);
+  footing.position.y = 0.09;
+  footing.receiveShadow = true;
+
+  g.add(body, cap, footing);
+  return g;
+}
+
+/**
+ * Adds a weathered carved grey stone ridge beam with traditional stylized dragon finials (bờ nóc rồng chầu nguyệt)
+ * and upturned corner blade ornaments (đầu đao) matching authentic Northern Vietnamese Đình roofs.
+ */
+function addRoofRidges(group: THREE.Group, w: number, d: number, rise: number, cornerLift: number, yBase: number, mats: TetMaterials, carvedCrest = false) {
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.18, 0.2), mats.tileRidge);
   ridge.position.set(0, yBase + rise + 0.08, 0);
   group.add(ridge);
 
-  // gilded end finials (kìm nóc)
+  // carved stone end finials (kìm nóc)
   [-1, 1].forEach((sx) => {
-    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 6), mats.gold);
-    finial.position.set(sx * (w * 0.48), yBase + rise + 0.22, 0);
-    finial.rotation.z = -sx * 0.22;
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.36, 6), mats.tileRidge);
+    finial.position.set(sx * (w * 0.48), yBase + rise + 0.24, 0);
+    finial.rotation.z = -sx * 0.28;
     group.add(finial);
   });
+
+  // Authentic twin stone scroll crests flanking the ridge center on Đình Làng
+  if (carvedCrest) {
+    [-1, 1].forEach((sx) => {
+      const crestCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(sx * 0.42, yBase + rise + 0.14, 0),
+        new THREE.Vector3(sx * 0.95, yBase + rise + 0.46, 0),
+        new THREE.Vector3(sx * 1.48, yBase + rise + 0.3, 0),
+        new THREE.Vector3(sx * 1.85, yBase + rise + 0.48, 0),
+      ]);
+      const dragon = new THREE.Mesh(new THREE.TubeGeometry(crestCurve, 12, 0.068, 6, false), mats.tileRidge);
+      group.add(dragon);
+      const scrollEnd = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.032, 6, 10), mats.tileRidge);
+      scrollEnd.position.set(sx * 1.9, yBase + rise + 0.5, 0);
+      group.add(scrollEnd);
+    });
+  }
 
   // 4 upturned corner blade ornaments (đầu đao)
   [-1, 1].forEach((sx) => {
@@ -135,272 +403,599 @@ function addRoofRidges(group: THREE.Group, w: number, d: number, rise: number, c
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(sx * (w * 0.44), yBase + cornerLift * 0.72, sz * (d * 0.44)),
         new THREE.Vector3(sx * (w * 0.51), yBase + cornerLift + 0.12, sz * (d * 0.5)),
-        new THREE.Vector3(sx * (w * 0.55), yBase + cornerLift + 0.42, sz * (d * 0.53)),
+        new THREE.Vector3(sx * (w * 0.56), yBase + cornerLift + 0.44, sz * (d * 0.53)),
       ]);
-      const blade = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.055, 6, false), mats.tileRidge);
+      const blade = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.06, 6, false), mats.tileRidge);
       group.add(blade);
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), mats.gold);
-      tip.position.set(sx * (w * 0.55), yBase + cornerLift + 0.42, sz * (d * 0.53));
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mats.tileRidge);
+      tip.position.set(sx * (w * 0.56), yBase + cornerLift + 0.44, sz * (d * 0.53));
       group.add(tip);
     });
   });
 }
 
 /**
- * Builds the majestic Đình Làng Bắc Bộ communal temple pavilion behind the market stalls.
- * Serves as the tall silhouette landmark directly visible from the hero spawn camera.
+ * Builds an authentic Northern Vietnamese Đình Làng Bắc Bộ communal house (inspired by Đình Mông Phụ / Đình Chu Quyến):
+ * low, wide, monumental proportions dominated by a massive sweeping mossy fish-scale tile roof (~60% of total height),
+ * carved stone ridge crest, open-fronted dark ironwood colonnade (tứ bề lộng gió), weathered limewash wing walls,
+ * aged recessed cửa bức bàn wooden doors, and warm candlelit interior depth.
  */
 export function buildDinhLang(mats: TetMaterials): THREE.Group {
   const g = new THREE.Group();
   g.name = 'dinh-lang';
 
-  // Two-tier stepped stone plinth
-  const base1 = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.38, 6.2), mats.stonePlinth);
-  base1.position.y = 0.19;
+  // Wide low stepped mossy stone plinth foundation (bệ đá xanh)
+  const base1 = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.34, 6.8), mats.stonePlinth);
+  base1.position.y = 0.17;
   base1.receiveShadow = true;
   base1.castShadow = true;
   g.add(base1);
 
-  const base2 = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.32, 5.2), mats.stonePlinth);
-  base2.position.y = 0.54;
+  const base2 = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.26, 5.9), mats.stonePlinth);
+  base2.position.y = 0.47;
   base2.receiveShadow = true;
   g.add(base2);
 
-  // Front stone stairs + flanked low rails
+  // Broad central stone steps flanked by low mossy stone cheek walls
   for (let i = 0; i < 3; i++) {
-    const step = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.18, 0.36), mats.stonePlinth);
-    step.position.set(0, 0.09 + i * 0.2, 3.6 - i * 0.32);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.16, 0.38), mats.stonePlinth);
+    step.position.set(0, 0.08 + i * 0.18, 3.85 - i * 0.34);
     step.receiveShadow = true;
     g.add(step);
   }
-  [-1.72, 1.72].forEach((sx) => {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.62, 1.2), mats.stonePlinth);
-    rail.position.set(sx, 0.38, 3.25);
-    rail.rotation.x = 0.28;
+  [-2.05, 2.05].forEach((sx) => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.56, 1.3), mats.stonePlinth);
+    rail.position.set(sx, 0.34, 3.45);
+    rail.rotation.x = 0.25;
     g.add(rail);
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), mats.stonePlinth);
-    orb.position.set(sx, 0.58, 3.75);
-    g.add(orb);
   });
 
-  // Interior sanctuary wall radiating warm candlelit gold through lattice doors
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(8.8, 2.9, 0.3), mats.plasterWall);
-  backWall.position.set(0, 2.15, -2.0);
+  // Aged weathered grey-white limewash rear & wing walls (characteristic of real Northern Đình!)
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.55, 0.36), mats.wallWhitewash);
+  backWall.position.set(0, 1.86, -2.35);
+  backWall.receiveShadow = true;
   g.add(backWall);
 
-  [-4.25, 4.25].forEach((sx) => {
-    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.9, 4.0), mats.plasterWall);
-    sideWall.position.set(sx, 2.15, -0.15);
+  [-5.12, 5.12].forEach((sx) => {
+    const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, 2.55, 4.9), mats.wallWhitewash);
+    sideWall.position.set(sx, 1.86, 0.05);
+    sideWall.castShadow = true;
+    sideWall.receiveShadow = true;
     g.add(sideWall);
+
+    // Side wing pilaster with subtle red vertical couplet scroll
+    const frontWing = new THREE.Mesh(new THREE.BoxGeometry(1.55, 2.55, 0.34), mats.wallWhitewash);
+    frontWing.position.set(sx > 0 ? sx - 0.72 : sx + 0.72, 1.86, 2.38);
+    g.add(frontWing);
+    const wingScroll = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 1.5), mats.makeScrollMaterial(sx < 0 ? '春' : '福'));
+    wingScroll.position.set(sx > 0 ? sx - 0.72 : sx + 0.72, 1.75, 2.57);
+    g.add(wingScroll);
   });
 
-  // Warm sanctuary glow backing behind front wooden lattice doors
-  const glowMat = new THREE.MeshStandardMaterial({
-    color: 0xffb860,
-    emissive: new THREE.Color(0xff9438),
-    emissiveIntensity: 0.9,
-    roughness: 0.6,
+  // Deep shadowy open-fronted sanctuary interior with soft warm altar candlelight
+  const altarGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xdba052,
+    emissive: new THREE.Color(0xc97624),
+    emissiveIntensity: 0.55,
+    roughness: 0.72,
   });
-  const doorBacking = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 2.1), glowMat);
-  doorBacking.position.set(0, 1.78, -0.6);
-  g.add(doorBacking);
+  const innerBacking = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 2.1), new THREE.MeshStandardMaterial({ color: 0x22160f, roughness: 0.92 }));
+  innerBacking.position.set(0, 1.72, -1.65);
+  const altarGlow = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.45), altarGlowMat);
+  altarGlow.position.set(0, 1.55, -1.58);
+  g.add(innerBacking, altarGlow);
 
-  // Wooden lattice door mullions (cửa bức bàn)
-  for (let x = -3.4; x <= 3.41; x += 0.68) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.25, 0.14), mats.woodDark);
-    bar.position.set(x, 1.82, -0.54);
+  // Recessed carved dark ironwood cửa bức bàn panel doors inside the shadowed hall
+  for (let x = -3.2; x <= 3.21; x += 0.64) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.25, 0.14), mats.woodDark);
+    bar.position.set(x, 1.72, -0.58);
     g.add(bar);
   }
-  const midRail = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.12, 0.16), mats.woodDark);
-  midRail.position.set(0, 1.65, -0.54);
-  g.add(midRail);
+  const midRail = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.14, 0.18), mats.woodDark);
+  midRail.position.set(0, 1.42, -0.56);
+  const lowerPanel = new THREE.Mesh(new THREE.BoxGeometry(6.9, 0.72, 0.12), mats.woodDark);
+  lowerPanel.position.set(0, 0.98, -0.58);
+  g.add(midRail, lowerPanel);
 
-  // 6 sturdy lacquered timber front columns sitting on stone drum bases
-  const colXs = [-3.9, -2.05, -0.85, 0.85, 2.05, 3.9];
+  // 6 thick sturdy weathered dark ironwood pillars (cột lim) seated on broad stone drum pads
+  const colXs = [-3.65, -2.05, -0.88, 0.88, 2.05, 3.65];
   colXs.forEach((cx) => {
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.27, 0.2, 12), mats.stonePlinth);
-    drum.position.set(cx, 0.8, 1.9);
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 2.75, 12), mats.lacquerRed);
-    col.position.set(cx, 2.24, 1.9);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.22, 12), mats.stonePlinth);
+    drum.position.set(cx, 0.7, 2.18);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.195, 2.25, 12), mats.woodDark);
+    col.position.set(cx, 1.92, 2.18);
     col.castShadow = true;
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.025, 8, 14), mats.gold);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.set(cx, 3.42, 1.9);
-    g.add(drum, col, collar);
+    g.add(drum, col);
   });
 
-  // Main front timber beam & gilded hoành phi plaque
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(8.9, 0.28, 0.34), mats.woodDark);
-  beam.position.set(0, 3.66, 1.9);
+  // Heavy dark timber front tie beam & traditional gilded hoành phi plaque tucked under deep eaves
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.3, 0.36), mats.woodDark);
+  beam.position.set(0, 3.04, 2.18);
   g.add(beam);
 
-  const plaqueFrame = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.92, 0.14), mats.woodDark);
-  plaqueFrame.position.set(0, 3.38, 2.14);
+  const plaqueFrame = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.78, 0.12), mats.woodDark);
+  plaqueFrame.position.set(0, 2.74, 2.38);
   const plaqueFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.68, 0.76),
-    mats.makeSignMaterial('ĐÌNH LÀNG', '#5e1410', '#f7d574', 512, 148)
+    new THREE.PlaneGeometry(2.4, 0.64),
+    mats.makeSignMaterial('ĐÌNH LÀNG', '#4e1610', '#e8c468', 512, 148)
   );
-  plaqueFace.position.set(0, 3.38, 2.22);
+  plaqueFace.position.set(0, 2.74, 2.45);
   g.add(plaqueFrame, plaqueFace);
 
-  // Pair of crimson câu đối scrolls flanking central bay
-  const scrollL = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 1.65), mats.makeScrollMaterial('春', 'XUÂN'));
-  scrollL.position.set(-0.85, 2.22, 2.1);
-  const scrollR = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 1.65), mats.makeScrollMaterial('福', 'PHÚC'));
-  scrollR.position.set(0.85, 2.22, 2.1);
+  // Pair of crimson câu đối scrolls flanking central pillars
+  const scrollL = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 1.6), mats.makeScrollMaterial('春', 'XUÂN'));
+  scrollL.position.set(-0.88, 1.85, 2.4);
+  const scrollR = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 1.6), mats.makeScrollMaterial('福', 'PHÚC'));
+  scrollR.position.set(0.88, 1.85, 2.4);
   g.add(scrollL, scrollR);
 
-  // Hanging red & gold lanterns along the Đình eaves
-  [-3.0, -1.45, 1.45, 3.0].forEach((lx, i) => {
-    const lant = createLantern(mats, i % 2 === 0 ? 'red' : 'amber', 1.12);
-    lant.position.set(lx, 3.16, 2.38);
+  // Under-eave authentic mix: bare warm incandescent bulbs + 2 classic red silk lanterns
+  [-2.85, -1.55, 1.55, 2.85].forEach((bx) => {
+    const bulb = createBareBulb(mats, 1.15);
+    bulb.position.set(bx, 2.66, 2.62);
+    g.add(bulb);
+  });
+  [-4.1, 4.1].forEach((lx) => {
+    const lant = createLantern(mats, 'red', 0.92);
+    lant.position.set(lx, 2.45, 2.82);
     g.add(lant);
   });
 
-  // Lower curved roof tier
-  const lowerRoof = new THREE.Mesh(createCurvedRoofGeometry(11.8, 6.9, 1.45, 0.56, 22, 12), mats.tileRoof);
-  lowerRoof.position.set(0, 3.55, 0);
-  lowerRoof.castShadow = true;
-  lowerRoof.receiveShadow = true;
-  g.add(lowerRoof);
-  addRoofRidges(g, 11.8, 6.9, 1.45, 0.56, 3.55, mats);
+  // ONE massive, wide, sweeping mossy fish-scale tile roof (dominating ~60% of Đình silhouette!)
+  const mainRoof = new THREE.Mesh(createCurvedRoofGeometry(13.4, 8.2, 3.35, 0.68, 26, 14), mats.tileRoofMoss);
+  mainRoof.position.set(0, 2.82, 0.15);
+  mainRoof.castShadow = true;
+  mainRoof.receiveShadow = true;
+  g.add(mainRoof);
+  addRoofRidges(g, 13.4, 8.2, 3.35, 0.68, 2.82, mats, true);
 
-  // Upper neck clerestory & gilded trim
-  const upperNeck = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.9, 3.2), mats.lacquerRed);
-  upperNeck.position.set(0, 4.95, 0);
-  g.add(upperNeck);
-  [-2.0, -0.7, 0.7, 2.0].forEach((wx) => {
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.45), glowMat);
-    win.position.set(wx, 5.02, 1.62);
-    g.add(win);
-  });
-
-  // Upper grand curved double-eave roof
-  const upperRoof = new THREE.Mesh(createCurvedRoofGeometry(8.2, 4.9, 1.75, 0.62, 20, 10), mats.tileRoof);
-  upperRoof.position.set(0, 5.25, 0);
-  upperRoof.castShadow = true;
-  g.add(upperRoof);
-  addRoofRidges(g, 8.2, 4.9, 1.75, 0.62, 5.25, mats);
-
-  // Central gilded rooftop medallion (lưỡng long / mặt nguyệt)
-  const sunRing = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.055, 8, 18), mats.gold);
-  sunRing.position.set(0, 7.36, 0);
-  const sunCore = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), mats.gold);
-  sunCore.position.set(0, 7.36, 0);
+  // Traditional stone ridge moon medallion (mặt nguyệt) centered on roof peak
+  const sunRing = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.055, 8, 16), mats.tileRidge);
+  sunRing.position.set(0, 6.46, 0.15);
+  const sunCore = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), mats.gold);
+  sunCore.position.set(0, 6.46, 0.15);
   g.add(sunRing, sunCore);
 
   return g;
 }
 
 /**
- * Builds the Cổng Tam Quan village entrance gate on the south perimeter.
+ * Builds the iconic Đường Lâm Cổng Làng Mông Phụ village entrance gate:
+ * a low arched weathered limewash & laterite stone house-gate with thick stone flanking walls,
+ * aged recessed timber doors, curved mossy tiled roofs, and vertical calligraphic couplets.
  */
 export function buildVillageGate(mats: TetMaterials): THREE.Group {
   const g = new THREE.Group();
   g.name = 'village-gate';
 
-  // 4 plaster pillars with stone plinths and red decorative trim
-  const xs = [-3.6, -1.65, 1.65, 3.6];
-  xs.forEach((px, i) => {
-    const isMain = i === 1 || i === 2;
-    const h = isMain ? 3.8 : 2.95;
-    const w = isMain ? 0.56 : 0.44;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.36, w + 0.18), mats.stonePlinth);
-    base.position.set(px, 0.18, 0);
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), mats.plasterWall);
-    pillar.position.set(px, 0.36 + h / 2, 0);
-    pillar.castShadow = true;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.22, 0.16, w + 0.22), mats.lacquerRed);
-    cap.position.set(px, 0.36 + h + 0.08, 0);
-    g.add(base, pillar, cap);
+  // Wide mossy laterite stone wing walls seamlessly tying the village gate into the street edge
+  [-4.4, 4.4].forEach((wx) => {
+    const wing = buildLateriteWallRun(4.8, mats, 1.58, 0.42);
+    wing.position.set(wx, 0, 0);
+    g.add(wing);
   });
 
-  // Main central lintel & plaque
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.62, 0.48), mats.plasterWall);
-  lintel.position.set(0, 3.7, 0);
-  const signBack = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.62), mats.makeSignMaterial('CHỢ QUÊ TẾT', '#6b1812', '#f7d574', 512, 128));
-  signBack.position.set(0, 3.7, -0.26);
+  // Left and right weathered stone-base piers supporting the arched gatehouse
+  [-1.65, 1.65].forEach((px) => {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.34, 1.18), mats.stonePlinth);
+    base.position.set(px, 0.17, 0);
+    base.receiveShadow = true;
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.98, 2.82, 0.98), mats.wallWhitewash);
+    pier.position.set(px, 0.34 + 1.41, 0);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    g.add(base, pier);
+
+    // Recessed vertical calligraphic couplet strip on both faces
+    const scrollF = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 1.75), mats.makeScrollMaterial(px < 0 ? '福' : '祿'));
+    scrollF.position.set(px, 1.68, 0.505);
+    const scrollB = scrollF.clone();
+    scrollB.position.z = -0.505;
+    scrollB.rotation.y = Math.PI;
+    g.add(scrollF, scrollB);
+  });
+
+  // Heavy mossy plaster arch lintel spanning between the piers
+  const topLintel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.96, 1.04), mats.wallWhitewash);
+  topLintel.position.set(0, 2.88, 0);
+  topLintel.castShadow = true;
+  topLintel.receiveShadow = true;
+  g.add(topLintel);
+
+  // Dark arched stone rim frame inside gateway opening (tạo vòm cổng cổ)
+  const archRim = new THREE.Mesh(
+    new THREE.TorusGeometry(1.18, 0.16, 8, 18, Math.PI),
+    mats.stonePlinth
+  );
+  archRim.position.set(0, 1.48, 0.44);
+  const archRimBack = archRim.clone();
+  archRimBack.position.z = -0.44;
+  g.add(archRim, archRimBack);
+
+  // Aged wide-open double dark timber plank doors swung inward along inside walls
+  [-1.08, 1.08].forEach((dx, i) => {
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.95, 0.08), mats.woodDark);
+    leaf.position.set(dx, 1.02, -0.35);
+    leaf.rotation.y = i === 0 ? 1.32 : -1.32;
+    g.add(leaf);
+  });
+
+  // Weathered front & back signboard plaque ("CHỢ QUÊ TẾT")
+  const signFront = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.05, 0.54),
+    mats.makeSignMaterial('CỔNG LÀNG', '#4e1a12', '#ebd082', 512, 128)
+  );
+  signFront.position.set(0, 2.94, 0.535);
+  const signBack = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.05, 0.54),
+    mats.makeSignMaterial('CHỢ QUÊ TẾT', '#4e1a12', '#ebd082', 512, 128)
+  );
+  signBack.position.set(0, 2.94, -0.535);
   signBack.rotation.y = Math.PI;
-  const signFront = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.62), mats.makeSignMaterial('CHỢ QUÊ TẾT', '#6b1812', '#f7d574', 512, 128));
-  signFront.position.set(0, 3.7, 0.26);
-  g.add(lintel, signFront, signBack);
+  g.add(signFront, signBack);
 
-  // Side lower lintels
-  [-2.62, 2.62].forEach((cx) => {
-    const sl = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.38, 0.38), mats.plasterWall);
-    sl.position.set(cx, 2.95, 0);
-    g.add(sl);
-    const sRoof = new THREE.Mesh(createCurvedRoofGeometry(2.4, 1.45, 0.65, 0.22, 10, 6), mats.tileRoof);
-    sRoof.position.set(cx, 3.22, 0);
-    g.add(sRoof);
-  });
+  // Lower curved mossy tile skirt eaves overhanging the piers
+  const lowerRoof = new THREE.Mesh(createCurvedRoofGeometry(5.1, 2.35, 0.92, 0.34, 16, 8), mats.tileRoofMoss);
+  lowerRoof.position.set(0, 3.22, 0);
+  lowerRoof.castShadow = true;
+  lowerRoof.receiveShadow = true;
+  g.add(lowerRoof);
 
-  // Central curved tiled roof
-  const cRoof = new THREE.Mesh(createCurvedRoofGeometry(4.9, 2.1, 1.1, 0.34, 14, 8), mats.tileRoof);
-  cRoof.position.set(0, 4.18, 0);
-  g.add(cRoof);
-  addRoofRidges(g, 4.9, 2.1, 1.1, 0.34, 4.18, mats);
+  // Upper ancient gatehouse neck (cổng hai tầng mái như Cổng Mông Phụ)
+  const upperBox = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 1.3), mats.wallWhitewash);
+  upperBox.position.set(0, 4.08, 0);
+  g.add(upperBox);
 
-  // Twin entrance lanterns
-  [-1.65, 1.65].forEach((lx) => {
-    const lant = createLantern(mats, 'red', 1.05);
-    lant.position.set(lx, 2.75, -0.58);
+  // Upper sweeping curved mossy roof
+  const upperRoof = new THREE.Mesh(createCurvedRoofGeometry(3.85, 2.15, 1.15, 0.38, 16, 8), mats.tileRoofMoss);
+  upperRoof.position.set(0, 4.38, 0);
+  upperRoof.castShadow = true;
+  g.add(upperRoof);
+  addRoofRidges(g, 3.85, 2.15, 1.15, 0.38, 4.38, mats);
+
+  // Twin muted red lanterns hanging softly flanking the arched doorway
+  [-1.55, 1.55].forEach((lx) => {
+    const lant = createLantern(mats, 'red', 0.85);
+    lant.position.set(lx, 2.38, 0.62);
     g.add(lant);
   });
 
   return g;
 }
 
+export type HouseVariant =
+  | 'ba-gian-tile'
+  | 'nha-tranh'
+  | 'nha-gach-tran'
+  | 'nha-hai-tang'
+  | 'nha-chu-l'
+  | 'nha-trinh-tuong';
+
+function makeWarmWindowMat(intensity = 1.05, tint = 0xffe2a0, emissive = 0xffa83e): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: tint,
+    emissive: new THREE.Color(emissive),
+    emissiveIntensity: intensity,
+    roughness: 0.36,
+  });
+}
+
+function addClayWaterJar(g: THREE.Group, mats: TetMaterials, x: number, z: number, scale = 1) {
+  const jarGeo = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.14, 0),
+      new THREE.Vector2(0.24, 0.22),
+      new THREE.Vector2(0.22, 0.44),
+      new THREE.Vector2(0.15, 0.54),
+      new THREE.Vector2(0.19, 0.58),
+    ],
+    10
+  );
+  const jar = new THREE.Mesh(jarGeo, mats.clay);
+  jar.position.set(x, 0, z);
+  jar.scale.setScalar(scale);
+  jar.castShadow = true;
+  g.add(jar);
+}
+
 /**
- * Builds a traditional Vietnamese 3-bay house (nhà ngói ba gian) with glowing shutter windows.
+ * Builds a traditional Vietnamese village house with 6 distinct architectural variants
+ * so the neighborhood feels organic, varied, and authentic instead of monotone clones.
  */
-export function buildVillageHouse(mats: TetMaterials, width = 5.4, depth = 3.4, wallH = 2.45): THREE.Group {
+export function buildVillageHouse(
+  mats: TetMaterials,
+  width = 5.4,
+  depth = 3.4,
+  wallH = 2.45,
+  variant: HouseVariant = 'ba-gian-tile',
+  seed = 1
+): THREE.Group {
   const g = new THREE.Group();
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.3, 0.26, depth + 0.3), mats.stonePlinth);
-  plinth.position.y = 0.13;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(width, wallH, depth), mats.plasterWall);
-  body.position.y = 0.26 + wallH / 2;
+  const rand = seededRand(seed * 131 + 17);
+
+  // Pick varied wall & roof pairings per style
+  let wallMat = mats.plasterWall;
+  let roofMat = mats.tileRoof;
+  let isThatch = false;
+  let isGable = false;
+  let lanternVariant: 'red' | 'amber' | 'gold' | 'pink' = 'amber';
+
+  switch (variant) {
+    case 'nha-tranh':
+      wallMat = mats.wallEarth;
+      roofMat = mats.thatch;
+      isThatch = true;
+      isGable = true;
+      lanternVariant = 'amber';
+      break;
+    case 'nha-gach-tran':
+      wallMat = mats.wallTerracotta;
+      roofMat = seed % 2 === 0 ? mats.tileRoofMoss : mats.tileRoofSlate;
+      isGable = true;
+      lanternVariant = 'red';
+      break;
+    case 'nha-hai-tang':
+      wallMat = seed % 2 === 0 ? mats.wallWhitewash : mats.plasterWall;
+      roofMat = seed % 2 === 0 ? mats.tileRoofSlate : mats.tileRoof;
+      lanternVariant = 'gold';
+      break;
+    case 'nha-chu-l':
+      wallMat = seed % 2 === 0 ? mats.wallSage : mats.wallWhitewash;
+      roofMat = seed % 2 === 0 ? mats.tileRoof : mats.tileRoofMoss;
+      lanternVariant = 'red';
+      break;
+    case 'nha-trinh-tuong':
+      wallMat = seed % 2 === 0 ? mats.lateriteWall : mats.wallEarth;
+      roofMat = mats.tileRoofMoss;
+      isGable = false;
+      lanternVariant = 'amber';
+      break;
+    default:
+      wallMat = seed % 3 === 0 ? mats.wallWhitewash : seed % 3 === 1 ? mats.plasterWall : mats.wallSage;
+      roofMat = seed % 2 === 0 ? mats.tileRoof : mats.tileRoofMoss;
+      lanternVariant = seed % 2 === 0 ? 'red' : 'gold';
+      break;
+  }
+
+  const glowMat = makeWarmWindowMat(1.0 + rand() * 0.42, 0xffe3a6, rand() > 0.35 ? 0xffa83b : 0xffbe55);
+  const plinthH = variant === 'nha-tranh' ? 0.2 : 0.32;
+
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.45, plinthH, depth + (variant === 'ba-gian-tile' ? 1.15 : 0.4)), mats.stonePlinth);
+  plinth.position.set(0, plinthH / 2, variant === 'ba-gian-tile' ? 0.35 : 0);
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(width, wallH, depth), wallMat);
+  body.position.y = plinthH + wallH / 2;
   body.castShadow = true;
   body.receiveShadow = true;
-  g.add(plinth, body);
+  g.add(body);
 
-  const glowWinMat = new THREE.MeshStandardMaterial({
-    color: 0xffd794,
-    emissive: new THREE.Color(0xffa445),
-    emissiveIntensity: 0.98,
-    roughness: 0.35,
-  });
-
-  // Front wooden door & two warm windows
-  const door = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.72, 0.08), mats.woodDark);
-  door.position.set(0, 0.26 + 0.86, depth / 2 + 0.02);
+  // Front wooden door
+  const doorW = variant === 'nha-tranh' ? 0.96 : 1.18;
+  const doorH = variant === 'nha-trinh-tuong' ? 1.56 : 1.78;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.08), mats.woodDark);
+  door.position.set(0, plinthH + doorH / 2, depth / 2 + 0.03);
   g.add(door);
 
-  [-width * 0.31, width * 0.31].forEach((wx) => {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.78, 0.08), mats.woodDark);
-    frame.position.set(wx, 1.48, depth / 2 + 0.02);
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.6), glowWinMat);
-    pane.position.set(wx, 1.48, depth / 2 + 0.07);
+  // Warm crack / lattice transom above door
+  const transom = new THREE.Mesh(new THREE.PlaneGeometry(doorW * 0.82, 0.26), glowMat);
+  transom.position.set(0, plinthH + doorH - 0.22, depth / 2 + 0.075);
+  g.add(transom);
+
+  // Side windows (varied shape & shutter style)
+  const winOffset = width * 0.32;
+  const winW = variant === 'nha-trinh-tuong' ? 0.62 : 0.86;
+  const winH = variant === 'nha-trinh-tuong' ? 0.62 : 0.8;
+  [-winOffset, winOffset].forEach((wx, idx) => {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(winW + 0.14, winH + 0.14, 0.09), mats.woodDark);
+    frame.position.set(wx, plinthH + 1.32, depth / 2 + 0.03);
+    const pane = new THREE.Mesh(
+      new THREE.PlaneGeometry(winW, winH),
+      glowMat
+    );
+    pane.position.set(wx, plinthH + 1.32, depth / 2 + 0.08);
     g.add(frame, pane);
+
+    // open side shutters on terracotta & whitewash houses
+    if (variant === 'nha-gach-tran' || variant === 'nha-chu-l') {
+      [-1, 1].forEach((s) => {
+        const shutter = new THREE.Mesh(new THREE.BoxGeometry(winW * 0.45, winH, 0.05), mats.woodWarm);
+        shutter.position.set(wx + s * (winW * 0.68), plinthH + 1.32, depth / 2 + 0.12);
+        shutter.rotation.y = s * -0.4;
+        g.add(shutter);
+      });
+    }
   });
 
-  const roof = new THREE.Mesh(createCurvedRoofGeometry(width + 1.15, depth + 1.1, 1.38, 0.24, 14, 8), mats.tileRoof);
-  roof.position.y = 0.26 + wallH - 0.1;
-  roof.castShadow = true;
-  g.add(roof);
-  addRoofRidges(g, width + 1.15, depth + 1.1, 1.38, 0.24, 0.26 + wallH - 0.1, mats);
+  // Roof construction
+  const roofY = plinthH + wallH - 0.08;
+  const roofRise = isThatch ? 1.72 : variant === 'nha-hai-tang' ? 1.05 : 1.38;
+  const roofW = width + (isThatch ? 1.55 : 1.18);
+  const roofD = depth + (isThatch ? 1.65 : variant === 'ba-gian-tile' ? 1.85 : 1.15);
 
-  // One small hanging lantern under front eave
-  const lant = createLantern(mats, 'amber', 0.72);
-  lant.position.set(0, 0.26 + wallH - 0.36, depth / 2 + 0.38);
-  g.add(lant);
+  if (variant === 'nha-hai-tang') {
+    // Ground floor eaves overhang skirt
+    const skirt = new THREE.Mesh(createCurvedRoofGeometry(width + 1.2, depth + 1.25, 0.55, 0.16, 12, 6), roofMat);
+    skirt.position.set(0, roofY, 0.15);
+    g.add(skirt);
+
+    // Second story timber loft & front balcony
+    const upperW = width * 0.92;
+    const upperD = depth * 0.84;
+    const upperH = 1.95;
+    const upperY = roofY + 0.48;
+    const upperBody = new THREE.Mesh(new THREE.BoxGeometry(upperW, upperH, upperD), mats.woodWarm);
+    upperBody.position.set(0, upperY + upperH / 2, -0.15);
+    upperBody.castShadow = true;
+    g.add(upperBody);
+
+    // Balcony deck & railing
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.25, 0.12, 0.92), mats.woodDark);
+    deck.position.set(0, upperY + 0.06, upperD / 2 + 0.18);
+    g.add(deck);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(upperW + 0.2, 0.56, 0.08), mats.woodDark);
+    rail.position.set(0, upperY + 0.36, upperD / 2 + 0.6);
+    g.add(rail);
+    for (let rx = -upperW * 0.44; rx <= upperW * 0.441; rx += 0.52) {
+      const bal = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.56, 0.06), mats.lacquerRed);
+      bal.position.set(rx, upperY + 0.36, upperD / 2 + 0.6);
+      g.add(bal);
+    }
+
+    // Glowing balcony upper doors
+    [-0.95, 0, 0.95].forEach((ux) => {
+      const uWin = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 1.1), glowMat);
+      uWin.position.set(ux, upperY + 0.96, upperD / 2 - 0.14 + 0.02);
+      g.add(uWin);
+    });
+
+    // Upper curved roof
+    const topRoof = new THREE.Mesh(createCurvedRoofGeometry(upperW + 1.1, upperD + 1.45, 1.32, 0.28, 14, 8), roofMat);
+    topRoof.position.set(0, upperY + upperH - 0.06, 0);
+    topRoof.castShadow = true;
+    g.add(topRoof);
+    addRoofRidges(g, upperW + 1.1, upperD + 1.45, 1.32, 0.28, upperY + upperH - 0.06, mats);
+
+    // Twin hanging gold lanterns on the upper eaves
+    [-upperW * 0.36, upperW * 0.36].forEach((lx) => {
+      const l = createLantern(mats, lanternVariant, 0.68);
+      l.position.set(lx, upperY + upperH - 0.36, upperD / 2 + 0.52);
+      g.add(l);
+    });
+  } else if (isGable) {
+    // Gabled roof with sealed triangular end walls & stepped brick/timber trim
+    const roof = new THREE.Mesh(createGableRoofGeometry(roofW, roofD, roofRise, isThatch ? 0.14 : 0.06, 10, 6), roofMat);
+    roof.position.y = roofY;
+    roof.castShadow = true;
+    g.add(roof);
+
+    // Gable end triangles
+    [-1, 1].forEach((sx) => {
+      const tri = createGableEndMesh(depth + 0.04, roofRise * 0.88, wallMat, sx as -1 | 1);
+      tri.position.set(sx * (width * 0.5 + 0.01), roofY + 0.04, 0);
+      g.add(tri);
+
+      // Stepped brick parapet cap (đầu hồi tam cấp) on terracotta houses
+      if (variant === 'nha-gach-tran') {
+        const barge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.3, roofD * 0.96), mats.plasterTrim);
+        barge.position.set(sx * (width * 0.5 + 0.06), roofY + 0.35, 0);
+        g.add(barge);
+      }
+    });
+
+    // Ridge pole (bờ nóc)
+    const ridge = new THREE.Mesh(
+      new THREE.CylinderGeometry(isThatch ? 0.14 : 0.09, isThatch ? 0.14 : 0.09, roofW * 0.98, 6),
+      isThatch ? mats.bambooDark : mats.tileRidge
+    );
+    ridge.rotation.z = Math.PI / 2;
+    ridge.position.y = roofY + roofRise + 0.02;
+    g.add(ridge);
+
+    // Rustic bamboo eaves posts for thatched cottage
+    if (isThatch) {
+      [-width * 0.44, 0, width * 0.44].forEach((px, i) => {
+        if (i === 1) return;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, wallH + 0.1, 7), mats.bambooDark);
+        post.position.set(px, plinthH + wallH * 0.5 - 0.05, depth / 2 + 0.62);
+        g.add(post);
+      });
+      addClayWaterJar(g, mats, width * 0.48 + 0.25, depth * 0.32, 0.85);
+    }
+
+    const l = createLantern(mats, lanternVariant, 0.68);
+    l.position.set(0, roofY - 0.28, depth / 2 + 0.52);
+    g.add(l);
+  } else {
+    // Curved yin-yang tile roof (ba-gian-tile, nha-chu-l, nha-trinh-tuong)
+    const roof = new THREE.Mesh(
+      createCurvedRoofGeometry(roofW, roofD, roofRise, variant === 'nha-trinh-tuong' ? 0.12 : 0.24, 14, 8),
+      roofMat
+    );
+    roof.position.set(0, roofY, variant === 'ba-gian-tile' ? 0.32 : 0);
+    roof.castShadow = true;
+    g.add(roof);
+    addRoofRidges(g, roofW, roofD, roofRise, variant === 'nha-trinh-tuong' ? 0.12 : 0.24, roofY, mats);
+
+    // Classic porch timber columns (hiên nhà) for 3-bay house
+    if (variant === 'ba-gian-tile') {
+      [-width * 0.44, -width * 0.16, width * 0.16, width * 0.44].forEach((cx) => {
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.12, 8), mats.stonePlinth);
+        drum.position.set(cx, plinthH + 0.06, depth / 2 + 0.78);
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, wallH - 0.2, 8), mats.woodDark);
+        col.position.set(cx, plinthH + wallH * 0.46, depth / 2 + 0.78);
+        g.add(drum, col);
+      });
+    }
+
+    // Side L-wing kitchen/chái room for nha-chu-l
+    if (variant === 'nha-chu-l') {
+      const wingW = width * 0.42;
+      const wingD = depth * 0.85;
+      const wingH = wallH * 0.78;
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(wingW, wingH, wingD), wallMat);
+      wing.position.set(width * 0.5 - wingW * 0.5, plinthH + wingH / 2, depth * 0.5 + wingD * 0.48);
+      wing.castShadow = true;
+      const wingWin = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.55), glowMat);
+      wingWin.position.set(width * 0.5 - wingW - 0.02, plinthH + 1.05, depth * 0.5 + wingD * 0.48);
+      wingWin.rotation.y = -Math.PI / 2;
+      const wingRoof = new THREE.Mesh(createGableRoofGeometry(wingD + 0.65, wingW + 0.75, 0.92, 0.04, 6, 4), roofMat);
+      wingRoof.rotation.y = Math.PI / 2;
+      wingRoof.position.set(width * 0.5 - wingW * 0.5, plinthH + wingH - 0.05, depth * 0.5 + wingD * 0.48);
+      g.add(wing, wingWin, wingRoof);
+      addClayWaterJar(g, mats, -width * 0.36, depth * 0.5 + 0.58, 0.92);
+    }
+
+    const l = createLantern(mats, lanternVariant, 0.72);
+    l.position.set(0, roofY - 0.28, depth / 2 + (variant === 'ba-gian-tile' ? 0.92 : 0.44));
+    g.add(l);
+  }
+
+  // Optional red Tết scroll beside the main entrance for festive variety
+  if (seed % 2 === 0 && variant !== 'nha-tranh') {
+    const sL = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.92), mats.makeScrollMaterial('福'));
+    sL.position.set(-doorW * 0.58, plinthH + 1.05, depth / 2 + 0.06);
+    const sR = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.92), mats.makeScrollMaterial('壽'));
+    sR.position.set(doorW * 0.58, plinthH + 1.05, depth / 2 + 0.06);
+    g.add(sL, sR);
+  }
+
+  // Bright warm porch incandescent bulbs + subtle front-yard warm glow pool on every village house
+  const porchZ = depth / 2 + (variant === 'ba-gian-tile' ? 0.92 : isThatch ? 0.62 : 0.46);
+  const porchBulbXs =
+    variant === 'ba-gian-tile' || variant === 'nha-hai-tang'
+      ? [-width * 0.3, 0, width * 0.3]
+      : [-width * 0.26, width * 0.26];
+  porchBulbXs.forEach((bx) => {
+    const bulb = createBareBulb(mats, 1.35);
+    bulb.position.set(bx, roofY - 0.14, porchZ);
+    g.add(bulb);
+  });
+
+  // Soft warm golden light pool spilled onto the front yard right outside each house
+  const yardGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(width + 2.8, depth + 2.6),
+    new THREE.MeshBasicMaterial({
+      map: mats.glowDiscTex,
+      color: 0xffc870,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  yardGlow.rotation.x = -Math.PI / 2;
+  yardGlow.position.set(0, 0.045, depth / 2 + 1.5);
+  g.add(yardGlow);
 
   return g;
 }
 
 /**
  * Lightweight glowing traditional cottage for mid-ground & distant rolling village terraces.
- * Uses fewer segments so 40+ layered houses render smoothly even on software WebGL.
+ * Now supports 4 distinct silhouettes (curved tile, thatched gable, brick gable, 2-story loft)
+ * and varied roof/wall materials so the distant skyline feels richly organic.
  */
 export function buildDistantHouse(
   mats: TetMaterials,
@@ -408,9 +1003,11 @@ export function buildDistantHouse(
   depth = 3.0,
   wallH = 2.35,
   glowMat?: THREE.Material,
-  wallMat?: THREE.Material
+  wallMat?: THREE.Material,
+  opts?: { style?: 'tile' | 'thatch' | 'gable' | 'loft'; roofMat?: THREE.Material; litWindows?: boolean }
 ): THREE.Group {
   const g = new THREE.Group();
+  const style = opts?.style ?? 'tile';
   const baseH = 2.8; // deep foundation anchors 100% into sloping hillsides with zero floating corners
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(width, wallH + baseH, depth),
@@ -420,41 +1017,307 @@ export function buildDistantHouse(
   g.add(body);
 
   const winMat =
-    glowMat ??
-    new THREE.MeshBasicMaterial({
-      color: 0xffc663,
-    });
+    opts?.litWindows === false
+      ? mats.woodDark
+      : glowMat ?? new THREE.MeshBasicMaterial({ color: 0xffc663 });
 
-  // Traditional dark wooden central door with subtle warm interior crack
+  // Central wooden door
   const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.02, 1.44, 0.08), mats.woodDark);
   doorFrame.position.set(0, 0.72, depth / 2 + 0.02);
   const doorGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 1.15), winMat);
   doorGlow.position.set(0, 0.7, depth / 2 + 0.07);
   g.add(doorFrame, doorGlow);
 
-  // Two framed warm shuttered windows
+  // Two framed windows
   [-width * 0.31, width * 0.31].forEach((wx) => {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.74, 0.08), mats.woodDark);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.72, 0.08), mats.woodDark);
     frame.position.set(wx, 1.32, depth / 2 + 0.02);
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.54), winMat);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.52), winMat);
     pane.position.set(wx, 1.32, depth / 2 + 0.07);
     g.add(frame, pane);
   });
 
-  // Deeper curved terracotta tiled roof matching Đình Làng & Tier 1 houses
-  const roof = new THREE.Mesh(createCurvedRoofGeometry(width + 1.28, depth + 1.18, 1.66, 0.3, 8, 4), mats.tileRoof);
-  roof.position.y = wallH - 0.14;
-  g.add(roof);
+  if (style === 'loft') {
+    const loftH = wallH * 0.7;
+    const loft = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, loftH, depth * 0.82), mats.woodWarm);
+    loft.position.y = wallH + loftH * 0.5 - 0.1;
+    g.add(loft);
+    const uWin = new THREE.Mesh(new THREE.PlaneGeometry(width * 0.42, 0.55), winMat);
+    uWin.position.set(0, wallH + loftH * 0.5, depth * 0.41 + 0.02);
+    g.add(uWin);
+    const rMat = opts?.roofMat ?? mats.tileRoofSlate;
+    const roof = new THREE.Mesh(createCurvedRoofGeometry(width + 0.85, depth + 0.9, 1.15, 0.22, 6, 4), rMat);
+    roof.position.y = wallH + loftH - 0.16;
+    g.add(roof);
+  } else if (style === 'thatch' || style === 'gable') {
+    const rMat = opts?.roofMat ?? (style === 'thatch' ? mats.thatch : mats.tileRoofMoss);
+    const rise = style === 'thatch' ? 1.78 : 1.48;
+    const roof = new THREE.Mesh(createGableRoofGeometry(width + 1.18, depth + 1.18, rise, style === 'thatch' ? 0.1 : 0.04, 6, 4), rMat);
+    roof.position.y = wallH - 0.12;
+    g.add(roof);
+    [-1, 1].forEach((sx) => {
+      const tri = createGableEndMesh(depth + 0.05, rise * 0.9, wallMat ?? mats.plasterWall, sx as -1 | 1);
+      tri.position.set(sx * width * 0.5, wallH - 0.1, 0);
+      g.add(tri);
+    });
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(width + 1.0, 0.14, 0.16), style === 'thatch' ? mats.bambooDark : mats.tileRidge);
+    ridge.position.y = wallH + rise - 0.1;
+    g.add(ridge);
+  } else {
+    const rMat = opts?.roofMat ?? mats.tileRoof;
+    const roof = new THREE.Mesh(createCurvedRoofGeometry(width + 1.24, depth + 1.14, 1.56, 0.28, 8, 4), rMat);
+    roof.position.y = wallH - 0.14;
+    g.add(roof);
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(width + 0.88, 0.14, 0.16), mats.tileRidge);
+    ridge.position.y = wallH + 1.38;
+    g.add(ridge);
+  }
 
-  // Crisp roof ridge line
-  const ridge = new THREE.Mesh(new THREE.BoxGeometry(width + 0.92, 0.15, 0.18), mats.tileRidge);
-  ridge.position.y = wallH + 1.46;
-  g.add(ridge);
+  if (opts?.litWindows !== false) {
+    const bulb = createBareBulb(mats, 1.45);
+    bulb.position.set(0, wallH - 0.18, depth / 2 + 0.48);
+    g.add(bulb);
+    const eaveHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: mats.glowDiscTex,
+        color: 0xffcc70,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    eaveHalo.scale.set(2.8, 2.2, 1);
+    eaveHalo.position.set(0, wallH * 0.65, depth / 2 + 0.55);
+    g.add(eaveHalo);
+  }
 
-  // Tiny warm lantern dot under front eave
-  const lantDot = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 5), winMat);
-  lantDot.position.set(0, wallH - 0.34, depth / 2 + 0.44);
-  g.add(lantDot);
+  return g;
+}
+
+/**
+ * Builds the iconic Vietnamese Village Well (Giếng Nước Làng) with stone apron, circular brick/stone curb,
+ * reflective dark emerald water, timber pulley windlass frame, hanging bucket, clay jars, and stone lantern.
+ */
+export function buildVillageWell(mats: TetMaterials): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'gieng-nuoc';
+
+  // Raised octagonal mossy stone apron (sân giếng)
+  const apron = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.55, 0.18, 8), mats.stonePlinth);
+  apron.position.y = 0.09;
+  apron.receiveShadow = true;
+  g.add(apron);
+
+  // Subtle wet puddle ring around curb
+  const wetRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.06, 1.55, 20),
+    new THREE.MeshStandardMaterial({ color: 0x2f3b3c, roughness: 0.22, metalness: 0.12, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+  );
+  wetRing.rotation.x = -Math.PI / 2;
+  wetRing.position.y = 0.186;
+  g.add(wetRing);
+
+  // Circular Đường Lâm laterite stone well curb wall (thành giếng đá ong rêu phong)
+  const wallOuter = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.18, 0.78, 18, 1, true), mats.lateriteWall);
+  wallOuter.position.y = 0.18 + 0.39;
+  wallOuter.castShadow = true;
+  const wallInner = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 0.76, 18, 1, true), mats.stonePlinth);
+  wallInner.material = mats.stonePlinth.clone();
+  wallInner.material.side = THREE.BackSide;
+  wallInner.position.y = 0.18 + 0.38;
+
+  // Thick carved mossy stone rim coping
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.99, 0.15, 8, 22), mats.stonePlinth);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.94;
+  rim.castShadow = true;
+  const mossRim = new THREE.Mesh(new THREE.TorusGeometry(1.04, 0.06, 6, 20, Math.PI * 1.15), mats.mossCap);
+  mossRim.rotation.x = Math.PI / 2;
+  mossRim.rotation.z = 0.8;
+  mossRim.position.y = 1.02;
+  g.add(wallOuter, wallInner, rim, mossRim);
+
+  // Reflective dark emerald well water inside
+  const water = new THREE.Mesh(new THREE.CircleGeometry(0.85, 20), mats.wellWater);
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = 0.56;
+  g.add(water);
+
+  // Timber A-frame pulley structure with small tiled canopy (mái che ròng rọc)
+  [-1.08, 1.08].forEach((px) => {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 2.25, 8), mats.woodDark);
+    post.position.set(px, 0.18 + 1.12, 0);
+    post.castShadow = true;
+    g.add(post);
+  });
+  const crossBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 2.5, 8), mats.woodWarm);
+  crossBeam.rotation.z = Math.PI / 2;
+  crossBeam.position.set(0, 2.02, 0);
+  g.add(crossBeam);
+
+  // Small protective curved tiled roof over pulley
+  const canopy = new THREE.Mesh(createCurvedRoofGeometry(2.75, 1.55, 0.62, 0.14, 10, 6), mats.tileRoofMoss);
+  canopy.position.set(0, 2.38, 0);
+  canopy.castShadow = true;
+  g.add(canopy);
+  const cRidge = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.1, 0.12), mats.tileRidge);
+  cRidge.position.set(0, 3.0, 0);
+  g.add(cRidge);
+
+  // Wooden windlass drum, iron crank, rope & hanging wooden bucket
+  const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.58, 10), mats.woodWarm);
+  drum.rotation.z = Math.PI / 2;
+  drum.position.set(0, 2.02, 0);
+  const crank = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.06), mats.iron);
+  crank.position.set(1.26, 1.88, 0);
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 6), mats.woodDark);
+  handle.rotation.z = Math.PI / 2;
+  handle.position.set(1.36, 1.72, 0);
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.85, 5), mats.hay);
+  rope.position.set(0, 1.56, 0);
+  const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.24, 10), mats.woodWarm);
+  bucket.position.set(0, 1.18, 0);
+  const bucketRim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.015, 5, 12), mats.iron);
+  bucketRim.rotation.x = Math.PI / 2;
+  bucketRim.position.set(0, 1.28, 0);
+  g.add(drum, crank, handle, rope, bucket, bucketRim);
+
+  // Stone washing trough & two clay water jars (chum nước) beside the well
+  const troughGroup = new THREE.Group();
+  troughGroup.position.set(1.58, 0.18, 0.65);
+  troughGroup.rotation.y = -0.35;
+  const trough = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.36, 0.52), mats.stonePlinth);
+  trough.position.y = 0.18;
+  const troughWater = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.34), mats.wellWater);
+  troughWater.rotation.x = -Math.PI / 2;
+  troughWater.position.y = 0.37;
+  troughGroup.add(trough, troughWater);
+  g.add(troughGroup);
+
+  addClayWaterJar(g, mats, -1.55, 0.85, 0.92);
+  addClayWaterJar(g, mats, -1.25, 1.22, 0.68);
+
+  // Warm lantern hanging from well canopy
+  const wellLantern = createLantern(mats, 'amber', 0.62);
+  wellLantern.position.set(0.98, 2.02, 0.42);
+  g.add(wellLantern);
+
+  // Classic stone lantern grounded at apron edge
+  const sLant = buildStoneLantern(mats, 0.85);
+  sLant.position.set(-1.75, 0.18, -0.95);
+  g.add(sLant);
+
+  return g;
+}
+
+/**
+ * Builds the dedicated Sân Đình brick courtyard platform with Trụ Biểu gate piers,
+ * low mossy perimeter walls, central bronze/stone Lư Hương incense burner, and Đèn Đá stone lanterns.
+ */
+export function buildSanDinhCourtyard(mats: TetMaterials): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'san-dinh';
+
+  // Wide rectangular Bát Tràng brick courtyard framing Đình Làng
+  const plazaMat = mats.brickPath.clone();
+  if (plazaMat.map) {
+    plazaMat.map = plazaMat.map.clone();
+    plazaMat.map.wrapS = plazaMat.map.wrapT = THREE.RepeatWrapping;
+    plazaMat.map.repeat.set(9, 5);
+    plazaMat.map.needsUpdate = true;
+  }
+  const plaza = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.08, 9.6), plazaMat);
+  plaza.position.set(0, 0.04, 0);
+  plaza.receiveShadow = true;
+  g.add(plaza);
+
+  // Stone border curbing along front & sides
+  const frontCurbL = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.16, 0.34), mats.stonePlinth);
+  frontCurbL.position.set(-5.5, 0.08, 4.72);
+  const frontCurbR = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.16, 0.34), mats.stonePlinth);
+  frontCurbR.position.set(5.5, 0.08, 4.72);
+  g.add(frontCurbL, frontCurbR);
+
+  // Low stepped Đường Lâm laterite stone perimeter walls topped with green moss on left/right sides of sân đình
+  [-8.28, 8.28].forEach((sx) => {
+    const lowWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.05, 9.4), mats.lateriteWall);
+    lowWall.position.set(sx, 0.52, 0);
+    lowWall.castShadow = true;
+    lowWall.receiveShadow = true;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 9.55), mats.mossCap);
+    cap.position.set(sx, 1.1, 0);
+    g.add(lowWall, cap);
+  });
+
+  // Low front laterite wing walls leading inward to Trụ Biểu piers
+  [-5.6, 5.6].forEach((wx) => {
+    const fw = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.96, 0.36), mats.lateriteWall);
+    fw.position.set(wx, 0.48, 4.7);
+    fw.castShadow = true;
+    fw.receiveShadow = true;
+    const fc = new THREE.Mesh(new THREE.BoxGeometry(5.35, 0.12, 0.44), mats.mossCap);
+    fc.position.set(wx, 1.01, 4.7);
+    g.add(fw, fc);
+  });
+
+  // Two monumental weathered grey-limewash Trụ Biểu gate piers flanking the entrance into Sân Đình
+  [-2.65, 2.65].forEach((px) => {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.44, 0.98), mats.stonePlinth);
+    base.position.set(px, 0.22, 4.7);
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.68, 2.38, 0.68), mats.wallWhitewash);
+    shaft.position.set(px, 0.44 + 1.19, 4.7);
+    shaft.castShadow = true;
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 1.65), mats.makeScrollMaterial(px < 0 ? '春' : '福'));
+    panel.position.set(px, 1.64, 5.05);
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.22, 0.84), mats.tileRidge);
+    neck.position.set(px, 2.9, 4.7);
+    const lotus = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), mats.tileRidge);
+    lotus.position.set(px, 3.3, 4.7);
+    lotus.scale.set(0.95, 1.35, 0.95);
+    g.add(base, shaft, panel, neck, lotus);
+  });
+
+  // Central bronze/stone incense burner (Lư Hương) centered in Sân Đình
+  const burnerBase = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.85, 0.24, 8), mats.stonePlinth);
+  burnerBase.position.set(0, 0.16, 1.45);
+  const burnerPed = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.56, 0.52, 8), mats.stonePlinth);
+  burnerPed.position.set(0, 0.52, 1.45);
+  const burnerBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.36, 0.56, 12), mats.iron);
+  burnerBowl.position.set(0, 1.02, 1.45);
+  burnerBowl.castShadow = true;
+  const burnerRim = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.055, 6, 16), mats.gold);
+  burnerRim.rotation.x = Math.PI / 2;
+  burnerRim.position.set(0, 1.28, 1.45);
+  const ash = new THREE.Mesh(
+    new THREE.CircleGeometry(0.48, 12),
+    new THREE.MeshStandardMaterial({ color: 0x3b2f2a, emissive: new THREE.Color(0xff5218), emissiveIntensity: 0.35, roughness: 0.95 })
+  );
+  ash.rotation.x = -Math.PI / 2;
+  ash.position.set(0, 1.24, 1.45);
+  g.add(burnerBase, burnerPed, burnerBowl, burnerRim, ash);
+
+  // Pair of glowing incense sticks in the burner
+  [-0.1, 0, 0.1].forEach((ox, i) => {
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.45, 5), mats.lacquerRed);
+    stick.position.set(ox, 1.45, 1.45 + (i === 1 ? -0.08 : 0.04));
+    stick.rotation.z = ox * 0.6;
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 5), new THREE.MeshBasicMaterial({ color: 0xff8a30 }));
+    tip.position.set(ox * 0.85, 1.67, 1.45 + (i === 1 ? -0.08 : 0.04));
+    g.add(stick, tip);
+  });
+
+  // Flanking Đèn Đá stone lanterns on Sân Đình
+  [
+    [-4.6, 2.2],
+    [4.6, 2.2],
+    [-6.6, -2.4],
+    [6.6, -2.4],
+  ].forEach(([lx, lz]) => {
+    const sl = buildStoneLantern(mats, 0.95);
+    sl.position.set(lx, 0.08, lz);
+    g.add(sl);
+  });
 
   return g;
 }
@@ -770,10 +1633,38 @@ export function buildBanyanTree(mats: TetMaterials): THREE.Group {
   canopy.computeBoundingSphere();
   g.add(canopy);
 
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.2, 7, 16), mats.stonePlinth);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.24, 7, 16), mats.wallTerracotta);
   ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.1;
-  g.add(ring);
+  ring.position.y = 0.22;
+  const ringCap = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.18, 6, 16), mats.stonePlinth);
+  ringCap.rotation.x = Math.PI / 2;
+  ringCap.scale.set(1, 1, 0.32);
+  ringCap.position.y = 0.44;
+  g.add(ring, ringCap);
+
+  // Tiny roadside shrine (am thờ / miếu gốc đa) nestled against the roots
+  const shrinePed = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.46, 0.56), mats.stonePlinth);
+  shrinePed.position.set(1.85, 0.23, 0.72);
+  const shrineBox = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.52, 0.44), mats.lacquerRed);
+  shrineBox.position.set(1.85, 0.72, 0.72);
+  const shrineGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.32, 0.32),
+    new THREE.MeshStandardMaterial({ color: 0xffd78c, emissive: new THREE.Color(0xff922e), emissiveIntensity: 1.4, roughness: 0.4 })
+  );
+  shrineGlow.position.set(1.85, 0.72, 0.95);
+  const shrineRoof = new THREE.Mesh(createCurvedRoofGeometry(0.88, 0.74, 0.32, 0.1, 8, 6), mats.tileRoof);
+  shrineRoof.position.set(1.85, 0.98, 0.72);
+  g.add(shrinePed, shrineBox, shrineGlow, shrineRoof);
+
+  // Festive hanging silk lanterns on lower banyan branches for Tết eve
+  [
+    [1.85, 3.65, 1.05],
+    [-1.75, 3.5, 1.15],
+  ].forEach(([lx, ly, lz], i) => {
+    const l = createLantern(mats, i === 0 ? 'red' : 'gold', 0.72);
+    l.position.set(lx, ly, lz);
+    g.add(l);
+  });
 
   return g;
 }
@@ -939,5 +1830,239 @@ export function buildLotusPond(mats: TetMaterials): THREE.Group {
     g.add(hd);
   });
 
+  // Stone village landing steps descending to the pond water (bến nước đá làng quê)
+  for (let s = 0; s < 4; s++) {
+    const step = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.12, 0.36), mats.stonePlinth);
+    step.position.set(-2.9 + s * 0.22, 0.24 - s * 0.065, -0.2);
+    step.rotation.y = Math.PI / 2;
+    g.add(step);
+  }
+
+  // Tiny weathered wooden village rowboat (thuyền nan) moored by the stone landing
+  const boat = new THREE.Group();
+  boat.position.set(-1.35, 0.08, -1.15);
+  boat.rotation.y = 0.42;
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.16, 0.46), mats.woodDark);
+  hull.scale.set(1, 0.9, 1);
+  const bow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.42, 4), mats.woodDark);
+  bow.rotation.z = -Math.PI / 2;
+  bow.rotation.x = Math.PI / 4;
+  bow.position.set(0.82, 0.05, 0);
+  const stern = bow.clone();
+  stern.rotation.z = Math.PI / 2;
+  stern.position.set(-0.82, 0.05, 0);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.44), mats.woodWarm);
+  seat.position.set(0, 0.09, 0);
+  boat.add(hull, bow, stern, seat);
+  g.add(boat);
+
+  // Waterside reeds & swaying rushes (cỏ lau / sậy) framing pond boulders
+  const reedMat = new THREE.MeshStandardMaterial({ color: 0x3b6333, roughness: 0.85 });
+  const reedPlumeMat = new THREE.MeshStandardMaterial({ color: 0xc2b08e, roughness: 0.92 });
+  const reedAngles = [0.25, 0.45, 1.35, 1.55, 2.35, 2.55, 4.1, 4.3, 5.2, 5.45];
+  reedAngles.forEach((ang, idx) => {
+    const rx = Math.cos(ang) * 3.92;
+    const rz = Math.sin(ang) * 2.8;
+    for (let k = 0; k < 3; k++) {
+      const h = 0.65 + ((idx + k) % 3) * 0.24;
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.02, h, 4), reedMat);
+      stalk.position.set(rx + (k - 1) * 0.14, h * 0.5, rz + (k % 2) * 0.1);
+      stalk.rotation.z = (k - 1) * 0.12;
+      g.add(stalk);
+      if (k === 1) {
+        const plume = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.022, 0.18, 5), reedPlumeMat);
+        plume.position.set(rx, h + 0.06, rz + 0.1);
+        g.add(plume);
+      }
+    }
+  });
+
+  return g;
+}
+
+/**
+ * Builds the iconic Vietnamese Tết bamboo pole (Cây Nêu Ngày Tết) erected in front of Đình Làng.
+ * Includes curved bamboo pole, woven basket ring, clay wind bells, fluttering red votive banners,
+ * and leafy bamboo crown. Returns the group + swayer reference for breeze animation.
+ */
+export function buildCayNeu(mats: TetMaterials): { group: THREE.Group; banner: THREE.Object3D } {
+  const g = new THREE.Group();
+  g.name = 'cay-neu';
+
+  // Stone collar anchor at base
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.22, 8), mats.stonePlinth);
+  base.position.y = 0.11;
+  g.add(base);
+
+  // Tall graceful arching bamboo pole
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.1, 0),
+    new THREE.Vector3(0.04, 2.5, 0.02),
+    new THREE.Vector3(0.18, 5.2, 0.08),
+    new THREE.Vector3(0.55, 7.6, 0.16),
+    new THREE.Vector3(1.15, 8.2, 0.2),
+  ]);
+  const pole = new THREE.Mesh(new THREE.TubeGeometry(curve, 22, 0.065, 7, false), mats.bamboo);
+  pole.castShadow = true;
+  g.add(pole);
+
+  // Bamboo crown tuft at the tip
+  const tip = curve.getPoint(0.95);
+  const leafGeo = new THREE.DodecahedronGeometry(0.36, 0);
+  for (let i = 0; i < 4; i++) {
+    const tuft = new THREE.Mesh(leafGeo, i % 2 === 0 ? mats.foliageLight : mats.foliageMid);
+    tuft.position.set(tip.x + (i - 1.5) * 0.18, tip.y + 0.15 + (i % 2) * 0.18, tip.z);
+    tuft.scale.set(1.2, 0.55, 0.85);
+    g.add(tuft);
+  }
+
+  // Hanging ornate cross-ring, clay wind chimes & crimson votive banner
+  const hook = curve.getPoint(0.84);
+  const banner = new THREE.Group();
+  banner.position.set(hook.x + 0.22, hook.y - 0.15, hook.z);
+
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.55, 4), mats.gold);
+  cord.position.y = -0.22;
+  const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.026, 6, 16), mats.bambooDark);
+  hoop.rotation.x = Math.PI / 2;
+  hoop.position.y = -0.5;
+  banner.add(cord, hoop);
+
+  // 4 hanging clay bells (khánh đất nung) & gold tassels around hoop
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const bell = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 6), mats.clay);
+    bell.position.set(Math.cos(a) * 0.3, -0.66, Math.sin(a) * 0.3);
+    banner.add(bell);
+  }
+
+  // Long crimson Tết paper banner with gold trim hanging down
+  const clothMat = mats.makeScrollMaterial('春', 'TẾT');
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 1.85), clothMat);
+  cloth.position.y = -1.48;
+  banner.add(cloth);
+
+  // Glowing golden silk lantern hung mid-way up the pole for warm evening silhouette
+  const neuLantern = createLantern(mats, 'red', 0.82);
+  neuLantern.position.set(0.0, -2.55, 0);
+  banner.add(neuLantern);
+
+  g.add(banner);
+  return { group: g, banner };
+}
+
+/**
+ * Builds a traditional flooded Northern Vietnamese rice paddy terrace (ruộng nước mạ non)
+ * with raised muddy bunds (bờ ruộng), calm water sheet, young green seedlings, and plank bridge.
+ */
+export function buildRicePaddy(mats: TetMaterials, width = 9.0, depth = 5.6, seed = 1): THREE.Group {
+  const g = new THREE.Group();
+  const rand = seededRand(seed * 211 + 31);
+
+  // Shallow reflective paddy water sheet
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), mats.paddyWater);
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = 0.03;
+  water.receiveShadow = true;
+  g.add(water);
+
+  // Muddy raised earthen bunds framing the paddy (bờ ruộng)
+  const bundMat = mats.wallEarth;
+  const bundH = 0.24;
+  const bundT = 0.42;
+  [
+    { x: 0, z: depth * 0.5, w: width + bundT, d: bundT },
+    { x: 0, z: -depth * 0.5, w: width + bundT, d: bundT },
+    { x: width * 0.5, z: 0, w: bundT, d: depth },
+    { x: -width * 0.5, z: 0, w: bundT, d: depth },
+  ].forEach((b) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, bundH, b.d), bundMat);
+    m.position.set(b.x, bundH * 0.5 - 0.02, b.z);
+    m.receiveShadow = true;
+    g.add(m);
+  });
+
+  // Instanced young tender rice seedling tufts (mạ non) arranged in neat rural rows
+  const cols = Math.floor(width / 0.85);
+  const rows = Math.floor(depth / 0.85);
+  const count = cols * rows;
+  const tuftGeo = new THREE.ConeGeometry(0.11, 0.34, 4);
+  const tuftMat = new THREE.MeshStandardMaterial({ color: 0x5c8c38, roughness: 0.78 });
+  const mesh = new THREE.InstancedMesh(tuftGeo, tuftMat, count);
+  const dummy = new THREE.Object3D();
+  let idx = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const px = -width * 0.5 + 0.55 + c * 0.85 + (rand() - 0.5) * 0.14;
+      const pz = -depth * 0.5 + 0.55 + r * 0.85 + (rand() - 0.5) * 0.14;
+      dummy.position.set(px, 0.14, pz);
+      dummy.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI, (rand() - 0.5) * 0.25);
+      const sc = 0.78 + rand() * 0.45;
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx++, dummy.matrix);
+    }
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  g.add(mesh);
+
+  return g;
+}
+
+/**
+ * Builds raised rural vegetable garden beds (luống rau xanh) beside village houses.
+ */
+export function buildVegetablePatch(mats: TetMaterials, width = 3.2, depth = 2.0): THREE.Group {
+  const g = new THREE.Group();
+  const soilMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1e, roughness: 0.96 });
+  const bedCount = 2;
+  const bedW = (width - 0.4) / bedCount;
+  const cabbageGeo = new THREE.DodecahedronGeometry(0.18, 0);
+
+  for (let b = 0; b < bedCount; b++) {
+    const bx = -width * 0.5 + bedW * 0.5 + b * (bedW + 0.4);
+    const mound = new THREE.Mesh(new THREE.BoxGeometry(bedW, 0.18, depth), soilMat);
+    mound.position.set(bx, 0.09, 0);
+    g.add(mound);
+
+    const rows = 4;
+    for (let r = 0; r < rows; r++) {
+      const pz = -depth * 0.36 + (r / (rows - 1)) * depth * 0.72;
+      const plant = new THREE.Mesh(cabbageGeo, (r + b) % 2 === 0 ? mats.foliageLight : mats.foliageMid);
+      plant.position.set(bx, 0.24, pz);
+      plant.scale.set(1.0, 0.72, 1.0);
+      g.add(plant);
+    }
+  }
+  return g;
+}
+
+/**
+ * Builds a small authentic Đường Lâm household laterite courtyard gate arch (cổng ngõ nhà cổ).
+ */
+export function buildLateriteGateArch(mats: TetMaterials): THREE.Group {
+  const g = new THREE.Group();
+  [-0.95, 0.95].forEach((px) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.05, 0.46), mats.lateriteWall);
+    pier.position.set(px, 1.02, 0);
+    pier.castShadow = true;
+    g.add(pier);
+  });
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.38, 0.5), mats.lateriteWall);
+  lintel.position.set(0, 2.15, 0);
+  const capRoof = new THREE.Mesh(createCurvedRoofGeometry(2.8, 1.25, 0.52, 0.12, 10, 6), mats.tileRoofMoss);
+  capRoof.position.set(0, 2.34, 0);
+  capRoof.castShadow = true;
+  // Slightly ajar double timber garden gate doors
+  [-0.5, 0.5].forEach((dx, i) => {
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.45, 0.06), mats.woodDark);
+    leaf.position.set(dx + (i === 0 ? -0.18 : 0.18), 0.75, i === 0 ? 0.22 : -0.18);
+    leaf.rotation.y = i === 0 ? 0.65 : -0.5;
+    g.add(leaf);
+  });
+  const mossTop = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.09, 0.56), mats.mossCap);
+  mossTop.position.set(0, 2.36, 0);
+  g.add(lintel, capRoof, mossTop);
   return g;
 }

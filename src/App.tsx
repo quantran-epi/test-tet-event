@@ -9,6 +9,7 @@ import {
   type LightingMood,
 } from './tet/layout';
 import { mountTetMarketScene, type SceneTapEvent, type TetSceneHandle } from './tet/scene';
+import { TET_TRACKS, createTetAudioEngine, type TetAudioEngine, type TetTrackId } from './tet/audio';
 import { BottomDock } from './components/BottomDock';
 import { HandoffModal } from './components/HandoffModal';
 
@@ -21,11 +22,14 @@ interface LixiToast {
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<TetSceneHandle | null>(null);
+  const audioRef = useRef<TetAudioEngine | null>(null);
 
-  const [mood, setMood] = useState<LightingMood>('night');
+  const [mood, setMood] = useState<LightingMood>('dusk');
   const [activePreset, setActivePreset] = useState('overview');
   const [fireworks, setFireworks] = useState(true);
   const [crowdVisible, setCrowdVisible] = useState(true);
+  const [musicOn, setMusicOn] = useState(false);
+  const [musicTrack, setMusicTrack] = useState<TetTrackId>('dem-xuan');
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [collectedLixi, setCollectedLixi] = useState<number[]>([]);
@@ -72,11 +76,21 @@ export default function App() {
     });
     sceneRef.current = handle;
 
-    // Keyboard shortcut H to toggle Cinema Mode
+    const audio = createTetAudioEngine();
+    audioRef.current = audio;
+
+    // Keyboard shortcut H to toggle Cinema Mode, M to toggle Tết music
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'h' || e.key === 'H') {
         setDockCollapsed((prev) => !prev);
+      } else if (e.key === 'm' || e.key === 'M') {
+        if (audio.isPlaying()) {
+          audio.stop();
+          setMusicOn(false);
+        } else {
+          void audio.start().then(() => setMusicOn(true));
+        }
       } else if (e.key === 'Escape') {
         setHandoffOpen(false);
         setSelectedStallIndex(null);
@@ -87,6 +101,8 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', onKey);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      audio.dispose();
+      audioRef.current = null;
       handle.dispose();
       sceneRef.current = null;
     };
@@ -122,6 +138,25 @@ export default function App() {
       sceneRef.current?.setCrowdVisible(next);
       return next;
     });
+  };
+
+  const handleToggleMusic = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (musicOn) {
+      audio.stop();
+      setMusicOn(false);
+    } else {
+      audio.setTrack(musicTrack);
+      void audio.start().then(() => setMusicOn(true));
+    }
+  };
+
+  const handleCycleMusicTrack = () => {
+    const idx = TET_TRACKS.findIndex((t) => t.id === musicTrack);
+    const next = TET_TRACKS[(idx + 1) % TET_TRACKS.length].id;
+    setMusicTrack(next);
+    audioRef.current?.setTrack(next);
   };
 
   const handleResetLixi = () => {
@@ -183,6 +218,10 @@ export default function App() {
         onToggleFireworks={handleToggleFireworks}
         crowdVisible={crowdVisible}
         onToggleCrowd={handleToggleCrowd}
+        musicOn={musicOn}
+        musicTrack={musicTrack}
+        onToggleMusic={handleToggleMusic}
+        onCycleMusicTrack={handleCycleMusicTrack}
         lixiRemaining={lixiRemaining}
         lixiTotal={TET_LIXI_COUNT}
         onResetLixi={handleResetLixi}
