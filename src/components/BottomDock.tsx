@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ChevronDown, ChevronUp, Code2, Footprints, Maximize2, Minimize2, Music, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
+import { ChevronDown, ChevronUp, Code2, Flame, Footprints, Maximize2, Minimize2, Music, RotateCcw, Sparkles, Users, Volume2, VolumeX } from 'lucide-react';
 import { CAMERA_PRESETS, MOOD_CONFIGS, type LightingMood } from '../tet/layout';
 import { TET_TRACKS, type TetTrackId } from '../tet/audio';
 import type { CameraMode } from '../tet/scene';
@@ -22,6 +22,8 @@ interface BottomDockProps {
   musicTrack: TetTrackId;
   onToggleMusic: () => void;
   onCycleMusicTrack: () => void;
+  firecrackerActive: boolean;
+  onIgniteFirecrackers: () => void;
   lixiRemaining: number;
   lixiTotal: number;
   onResetLixi: () => void;
@@ -51,6 +53,8 @@ export function BottomDock({
   musicTrack,
   onToggleMusic,
   onCycleMusicTrack,
+  firecrackerActive,
+  onIgniteFirecrackers,
   lixiRemaining,
   lixiTotal,
   onResetLixi,
@@ -59,7 +63,7 @@ export function BottomDock({
   onOpenHandoff,
   storyBanner,
 }: BottomDockProps) {
-  const currentTrackLabel = TET_TRACKS.find((t) => t.id === musicTrack)?.label ?? 'Đêm Xuân';
+  const currentTrackLabel = TET_TRACKS.find((t) => t.id === musicTrack)?.label ?? 'Đón Xuân';
   return (
     <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 flex w-[min(1380px,98vw)] -translate-x-1/2 flex-col items-center">
       {!collapsed && storyBanner}
@@ -207,8 +211,9 @@ export function BottomDock({
                   <button
                     type="button"
                     onClick={onCycleMusicTrack}
+                    data-testid="dock-btn-track"
                     aria-label="Đổi bài nhạc Tết"
-                    title="Đổi bài nhạc Tết"
+                    title="Đổi bài nhạc Tết (Đón Xuân / Trống Cơm / Đêm Giao Thừa)"
                     className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-[#0d0914] px-2 py-1.5 text-[11px] font-medium text-[#e6d5b2] transition-colors hover:border-[#e6b85c]/40 hover:text-[#fff1c7] whitespace-nowrap shrink-0"
                   >
                     <Music className="h-3 w-3" />
@@ -216,6 +221,23 @@ export function BottomDock({
                   </button>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={onIgniteFirecrackers}
+                aria-pressed={firecrackerActive}
+                data-testid="dock-btn-firecrackers"
+                aria-label="Đốt dây pháo Tết"
+                title="Đốt pháo Tết nổ đì đùng!"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  firecrackerActive
+                    ? 'border-[#ff7359]/60 bg-[#9b271e] text-[#ffe5a3]'
+                    : 'border-white/12 text-[#f0c0a8] hover:border-[#ff7359]/45 hover:text-[#ffe5a3]'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Đốt pháo</span>
+              </button>
 
               {lixiRemaining < lixiTotal && (
                 <button

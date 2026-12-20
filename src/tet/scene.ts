@@ -92,6 +92,7 @@ export interface TetSceneHandle {
   setCompletedQuestStalls: (completedIndices: number[]) => void;
   syncPondLanterns: (count: number) => void;
   triggerCelebrationFireworks: () => void;
+  triggerFirecrackerSparks: () => void;
   setPaused: (paused: boolean) => void;
   getState: () => {
     mood: LightingMood;
@@ -1795,6 +1796,38 @@ export function mountTetMarketScene(
     }
   }
 
+  // 4b. Ground-level red firecracker sparks (Đốt pháo) at Đình Làng & Cổng Làng
+  let firecrackerTimer = 0;
+  const fcOrigins: Array<[number, number, number]> = [
+    [-1.6, 1.35, -10.8],
+    [1.6, 1.35, -10.8],
+    [-1.4, 1.45, 14.5],
+    [1.4, 1.45, 14.5],
+  ];
+  const fcCount = 48;
+  const fcPos = new Float32Array(fcCount * 3);
+  const fcGeo = new THREE.BufferGeometry();
+  fcGeo.setAttribute('position', new THREE.BufferAttribute(fcPos, 3));
+  const fcPts = new THREE.Points(
+    fcGeo,
+    new THREE.PointsMaterial({
+      map: mats.softDotTex,
+      color: 0xff6b38,
+      size: 0.42,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  fcPts.visible = false;
+  scene.add(fcPts);
+
+  function triggerFirecrackerSparks() {
+    firecrackerTimer = 3.2;
+    fcPts.visible = true;
+  }
+
   /* ---------- Camera Transition & Eye-Level Village Walk State ---------- */
   let currentMood: LightingMood = 'dusk';
   let activePreset = 'overview';
@@ -2537,6 +2570,30 @@ export function mountTetMarketScene(
         mat.opacity = 0;
       }
     }
+
+    // Ground-level firecracker crackle sparks when user clicks Đốt pháo
+    if (firecrackerTimer > 0) {
+      firecrackerTimer = Math.max(0, firecrackerTimer - dt);
+      fcPts.visible = firecrackerTimer > 0;
+      if (firecrackerTimer > 0) {
+        const fcMat = fcPts.material as THREE.PointsMaterial;
+        fcMat.opacity = Math.min(1, firecrackerTimer * 0.75) * (0.55 + Math.abs(Math.sin(elapsed * 32)) * 0.45);
+        const pos = fcGeo.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < fcCount; i++) {
+          const orig = fcOrigins[i % fcOrigins.length];
+          const burstPhase = (elapsed * 9.5 + i * 0.47) % 1;
+          const ang = i * 2.39996 + Math.floor(elapsed * 12 + i) * 0.4;
+          const rad = 0.1 + burstPhase * 0.85;
+          pos.setXYZ(
+            i,
+            orig[0] + Math.cos(ang) * rad,
+            orig[1] + (0.25 - burstPhase * 1.15) + Math.sin(i * 1.7) * 0.2,
+            orig[2] + Math.sin(ang) * rad
+          );
+        }
+        pos.needsUpdate = true;
+      }
+    }
   }
 
   function tick() {
@@ -2676,6 +2733,7 @@ export function mountTetMarketScene(
     },
     syncPondLanterns,
     triggerCelebrationFireworks,
+    triggerFirecrackerSparks,
     setPaused: (p: boolean) => {
       paused = p;
     },

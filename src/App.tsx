@@ -104,7 +104,8 @@ export default function App() {
   const [fireworks, setFireworks] = useState(true);
   const [crowdVisible, setCrowdVisible] = useState(true);
   const [musicOn, setMusicOn] = useState(false);
-  const [musicTrack, setMusicTrack] = useState<TetTrackId>('dem-xuan');
+  const [musicTrack, setMusicTrack] = useState<TetTrackId>('don-xuan');
+  const [firecrackerActive, setFirecrackerActive] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [cinemaFullscreen, setCinemaFullscreen] = useState(false);
@@ -123,6 +124,7 @@ export default function App() {
   const isFullscreen = nativeFullscreen || cinemaFullscreen;
   const onTapRef = useRef<(ev: SceneTapEvent) => void>(() => {});
   const toastTimerRef = useRef<number | null>(null);
+  const firecrackerTimerRef = useRef<number | null>(null);
   const gameplayRef = useRef(gameplay);
   gameplayRef.current = gameplay;
   const cameraModeRef = useRef(cameraMode);
@@ -149,6 +151,7 @@ export default function App() {
     sceneRef.current?.setCompletedQuestStalls(gameplay.completedQuestStalls);
     sceneRef.current?.syncPondLanterns(gameplay.lanterns.length);
     sceneRef.current?.setVillageActivities(acts);
+    audioRef.current?.setAmbientFirecrackers(acts.fireworksAllowed);
     sceneRef.current?.setGuidedTarget({
       kind: guidedTarget.kind,
       stallIndex: guidedTarget.stallIndex,
@@ -322,6 +325,7 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (firecrackerTimerRef.current) window.clearTimeout(firecrackerTimerRef.current);
       audio.dispose();
       audioRef.current = null;
       handle.dispose();
@@ -378,6 +382,20 @@ export default function App() {
     const next = TET_TRACKS[(idx + 1) % TET_TRACKS.length].id;
     setMusicTrack(next);
     audioRef.current?.setTrack(next);
+  };
+
+  const handleIgniteFirecrackers = () => {
+    void audioRef.current?.triggerFirecrackers('full');
+    sceneRef.current?.triggerFirecrackerSparks();
+    setFirecrackerActive(true);
+    if (firecrackerTimerRef.current) window.clearTimeout(firecrackerTimerRef.current);
+    firecrackerTimerRef.current = window.setTimeout(() => setFirecrackerActive(false), 3200);
+    showToast({
+      index: -8,
+      title: 'Đốt tràng pháo Tết nổ đì đùng!',
+      detail: 'Tống cựu nghinh tân · Đón lộc an khang vào nhà.',
+      tone: 'gold',
+    });
   };
 
   const handleResetLixi = () => {
@@ -438,6 +456,8 @@ export default function App() {
     if (res.ok) {
       setGameplay(res.next);
       sceneRef.current?.triggerCelebrationFireworks();
+      sceneRef.current?.triggerFirecrackerSparks();
+      if (musicOn) void audioRef.current?.triggerFirecrackers('short');
       showToast({
         index: -3,
         title: `Rương Lộc Giao Thừa (+${res.gainedXp} XP · +${formatVnd(res.gainedVnd)})`,
@@ -770,6 +790,8 @@ export default function App() {
         musicTrack={musicTrack}
         onToggleMusic={handleToggleMusic}
         onCycleMusicTrack={handleCycleMusicTrack}
+        firecrackerActive={firecrackerActive}
+        onIgniteFirecrackers={handleIgniteFirecrackers}
         lixiRemaining={lixiRemaining}
         lixiTotal={TET_LIXI_COUNT}
         onResetLixi={handleResetLixi}
