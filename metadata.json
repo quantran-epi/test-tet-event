@@ -1,0 +1,6 @@
+{
+  "name": "Chợ Quê Đêm 30 Tết — Thiết kế 3D",
+  "description": "Bản thiết kế lại cảnh 3D Phiên Chợ Cuối Năm (event Tết) cho learn-and-earn với Đình Làng, Cây Đào Nhật Tân, 9 gian hàng truyền thống, 12 bao lì xì tương tác và vật liệu PBR.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

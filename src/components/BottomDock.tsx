@@ -1,0 +1,170 @@
+import type { ReactNode } from 'react';
+import { ChevronDown, ChevronUp, Code2, RotateCcw, Sparkles, Users } from 'lucide-react';
+import { CAMERA_PRESETS, MOOD_CONFIGS, type LightingMood } from '../tet/layout';
+
+interface BottomDockProps {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  activePreset: string;
+  onSelectPreset: (id: string) => void;
+  mood: LightingMood;
+  onSelectMood: (m: LightingMood) => void;
+  fireworks: boolean;
+  onToggleFireworks: () => void;
+  crowdVisible: boolean;
+  onToggleCrowd: () => void;
+  lixiRemaining: number;
+  lixiTotal: number;
+  onResetLixi: () => void;
+  onOpenHandoff: () => void;
+  storyBanner?: ReactNode;
+}
+
+const MOOD_LIST: LightingMood[] = ['night', 'dusk', 'morning'];
+
+export function BottomDock({
+  collapsed,
+  onToggleCollapse,
+  activePreset,
+  onSelectPreset,
+  mood,
+  onSelectMood,
+  fireworks,
+  onToggleFireworks,
+  crowdVisible,
+  onToggleCrowd,
+  lixiRemaining,
+  lixiTotal,
+  onResetLixi,
+  onOpenHandoff,
+  storyBanner,
+}: BottomDockProps) {
+  return (
+    <div className="pointer-events-none fixed bottom-4 left-1/2 z-20 flex w-[min(1120px,96vw)] -translate-x-1/2 flex-col items-center">
+      {!collapsed && storyBanner}
+
+      {/* Collapse / Expand toggle */}
+      <button
+        type="button"
+        onClick={onToggleCollapse}
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Hiện thanh điều khiển' : 'Ẩn thanh điều khiển'}
+        className="pointer-events-auto mb-1.5 inline-flex items-center gap-1.5 rounded-t-lg border border-b-0 border-[#e6b85c]/25 bg-[#120d1b]/92 px-3.5 py-1 text-[11px] font-medium text-[#d8ccb8] transition-colors hover:text-[#f8e7be] whitespace-nowrap"
+      >
+        {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        {collapsed ? 'Hiện điều khiển' : 'Ẩn thanh'}
+      </button>
+
+      {/* Main Dock Panel (solid/translucent rgba, zero backdrop-filter over WebGL) */}
+      <div
+        className={`pointer-events-auto w-full rounded-xl border border-[#e6b85c]/24 px-3 py-2.5 shadow-2xl transition-all duration-200 ${
+          collapsed ? 'pointer-events-none translate-y-28 opacity-0 h-0 overflow-hidden py-0 border-0' : 'translate-y-0 opacity-100'
+        }`}
+        style={{ backgroundColor: 'rgba(18, 13, 27, 0.92)' }}
+      >
+        <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+          {/* Camera Presets */}
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 md:pb-0" role="tablist" aria-label="Góc nhìn camera">
+            {CAMERA_PRESETS.map((p) => {
+              const active = activePreset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onSelectPreset(p.id)}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#e6b85c] text-[#1a1206]'
+                      : 'text-[#cfc4b2] hover:bg-white/8 hover:text-[#faf4e8]'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden h-5 w-px bg-white/12 md:block" aria-hidden="true" />
+
+          {/* Mood, Toggles & Developer Handoff */}
+          <div className="flex flex-wrap items-center justify-between gap-2 md:flex-nowrap md:justify-end">
+            <div className="flex items-center rounded-md border border-white/10 bg-[#0d0914] p-0.5" role="group" aria-label="Ánh sáng">
+              {MOOD_LIST.map((m) => {
+                const active = mood === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onSelectMood(m)}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      active ? 'bg-[#3d2b47] text-[#f8d784]' : 'text-[#afa492] hover:text-[#f4ede1]'
+                    }`}
+                  >
+                    {MOOD_CONFIGS[m].label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleFireworks}
+                aria-pressed={fireworks}
+                aria-label="Bật hoặc tắt pháo hoa"
+                title="Pháo hoa"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  fireworks
+                    ? 'border-[#e6b85c]/45 bg-[#e6b85c]/14 text-[#f5d380]'
+                    : 'border-white/12 text-[#a89c8a] hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Pháo hoa</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleCrowd}
+                aria-pressed={crowdVisible}
+                aria-label="Hiện hoặc ẩn khách đi chợ"
+                title="Khách chợ"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  crowdVisible
+                    ? 'border-[#e6b85c]/45 bg-[#e6b85c]/14 text-[#f5d380]'
+                    : 'border-white/12 text-[#a89c8a] hover:text-white'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Khách</span>
+              </button>
+
+              {lixiRemaining < lixiTotal && (
+                <button
+                  type="button"
+                  onClick={onResetLixi}
+                  aria-label="Đặt lại 12 bao lì xì"
+                  title="Đặt lại lì xì"
+                  className="inline-flex items-center rounded-md border border-white/12 p-1.5 text-[#cfc4b2] transition-colors hover:bg-white/10 hover:text-white shrink-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onOpenHandoff}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#c9382c] px-3 py-1.5 text-xs font-semibold text-[#fdf6e8] transition-colors hover:bg-[#dc4437] whitespace-nowrap shrink-0"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                Gửi dev
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
